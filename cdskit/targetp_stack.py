@@ -20,10 +20,12 @@ from cdskit.targetp_benchmark import TARGETP_TABLE1_REFERENCE
 from cdskit.targetp_feature_ensemble import (
     _blend_classwise,
     _class_rows,
+    _targetp_macro_f1,
     _metrics_from_prob_matrix,
     _metrics_from_prediction_indices,
     _optimize_classwise_alpha,
     _prediction_indices_with_thresholds,
+    predict_feature_classifier_prob_matrix as predict_stack_classifier_prob_matrix,
     optimize_class_thresholds,
     evaluate_foldwise_classwise_blend,
     evaluate_foldwise_thresholds,
@@ -228,18 +230,6 @@ def stack_feature_matrix(rows, base_prob_matrices, include_sequence_features=Tru
     if include_sequence_features:
         pieces.append(build_targetp_feature_matrix(rows=rows).astype(np.float32))
     return np.hstack(pieces).astype(np.float32)
-
-
-def predict_stack_classifier_prob_matrix(classifier, feature_matrix, class_names):
-    prob = np.asarray(classifier.predict_proba(feature_matrix), dtype=np.float64)
-    out = np.zeros((feature_matrix.shape[0], len(class_names)), dtype=np.float64)
-    class_to_col = {int(cls): i for i, cls in enumerate(list(classifier.classes_))}
-    for class_i in range(len(class_names)):
-        if class_i in class_to_col:
-            out[:, class_i] = prob[:, class_to_col[class_i]]
-    row_sum = out.sum(axis=1, keepdims=True)
-    row_sum[row_sum <= 0.0] = 1.0
-    return out / row_sum
 
 
 def _convex_weight_grid(n_sources, step):
@@ -2213,20 +2203,6 @@ def evaluate_foldwise_classwise_blend_ltp_ctp_override(
             "ltp_source_classes": [class_names[i] for i in ltp_source_idx],
         },
     }
-
-
-def _targetp_macro_f1(class_names):
-    return float(
-        np.mean(
-            np.asarray(
-                [
-                    TARGETP_TABLE1_REFERENCE[class_name]["f1"]
-                    for class_name in class_names
-                ],
-                dtype=np.float64,
-            )
-        )
-    )
 
 
 def render_markdown(out):

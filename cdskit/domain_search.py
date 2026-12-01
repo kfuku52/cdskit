@@ -7,13 +7,13 @@ import json
 import math
 import shutil
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 from cdskit.alignment_io import (
     alignment_sequences,
+    copy_to_stdout,
     file_digest,
     read_fasta,
     sequence_digest,
@@ -22,8 +22,10 @@ from cdskit.alignment_io import (
     write_table,
 )
 from cdskit.cliutil import resolve_threads
+from cdskit.atomicio import validate_distinct_paths
 from cdskit.domain_database import resolve_database
 from cdskit.sequence_io import open_text
+from cdskit.tsvio import validate_fieldnames
 
 RPS_FIELDS = (
     "qacc",
@@ -70,9 +72,17 @@ def run_search(sequences, args, seq_type, directory, expected_database=None):
     program = "rpstblastn" if seq_type == "dna" else "rpsblast"
     executable = tool_path(program)
     database = resolve_database(args)
+    validate_distinct_paths(
+        inputs=database.input_paths(),
+        outputs=[
+            getattr(args, key, None)
+            for key in ("outfile", "manifest", "backbone_report", "column_map")
+        ],
+    )
     if (
         expected_database is not None
-        and database.identity["files"] != expected_database["files"]
+        and database.content_identity()["file_sha256"]
+        != expected_database["file_sha256"]
     ):
         raise ValueError(
             "The database for missing queries differs from the precomputed domain manifest."
@@ -172,12 +182,10 @@ def _validate_rows(rows, seq_type, lengths):
 
 
 def read_domains(path, seq_type, sequences):
-    with open_text(path) as handle:
+    with open_text(path, encoding="utf-8-sig", newline="") as handle:
         rows = csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE)
         required = DOMAIN_FIELDS | ({"qframe"} if seq_type == "dna" else set())
-        header = rows.fieldnames or []
-        if not required <= set(header) or len(set(header)) != len(header):
-            raise ValueError(f"Missing or duplicate domain-search columns in {path}.")
+        validate_fieldnames(rows.fieldnames, path, sorted(required))
         return _validate_rows(
             rows, seq_type, {key: len(seq) for key, seq in sequences.items()}
         )
@@ -187,7 +195,7 @@ def validate_domain_manifest(path, table, sequence_type, sequences, args):
     with open_text(path) as handle:
         manifest = json.load(handle)
     if (
-        manifest["schema_version"] != 1
+        manifest["schema_version"] not in (1, 2)
         or manifest["coordinate_unit"] != ("nt" if sequence_type == "dna" else "aa")
         or manifest["sequence_sha256"] != sequence_digest(sequences)
         or manifest["table_sha256"] != file_digest(table)
@@ -197,7 +205,12 @@ def validate_domain_manifest(path, table, sequence_type, sequences, args):
         raise ValueError(
             "The domain-search manifest does not match the current input and parameters."
         )
-    return manifest["database"]
+    database = manifest["database"]
+    if manifest["schema_version"] == 1:
+        return {key: value for key, value in database.items() if key != "file_sha256"}
+    if not isinstance(database.get("file_sha256"), dict) or not database["file_sha256"]:
+        raise ValueError("The domain-search manifest lacks database file checksums.")
+    return database
 
 
 def annotate(sequences, args, seq_type, scratch, existing=None, expected_database=None):
@@ -249,19 +262,17 @@ def rpsblast_main(args):
             )
             if args.manifest:
                 manifest = dict(
-                    schema_version=1,
+                    schema_version=2,
                     input_type=args.seq_type,
                     coordinate_unit="nt" if sequence_type == "dna" else "aa",
                     sequence_sha256=sequence_digest(sequences),
                     table_sha256=file_digest(table),
                     evalue=args.evalue,
                     codon_table=args.codontable,
-                    database=database.identity,
+                    database=database.content_identity(),
                     program="rpstblastn" if sequence_type == "dna" else "rpsblast",
                 )
-                Path(outputs["manifest"]).write_text(
-                    json.dumps(manifest, sort_keys=True) + "\n", encoding="utf-8"
-                )
+                with open_text(outputs["manifest"], "wt", newline="\n") as handle:
+                    handle.write(json.dumps(manifest, sort_keys=True) + "\n")
             if outputs["table"] == "-":
-                with open_text(table) as handle:
-                    shutil.copyfileobj(handle, sys.stdout)
+                copy_to_stdout(table)

@@ -6,10 +6,9 @@ never joined. Work on encoded text so existing escapes stay unchanged.
 """
 
 import gzip
-import hashlib
 import re
-from pathlib import Path
 
+from cdskit.provenance import file_digest as file_sha256
 from cdskit.gff_attributes import iter_gtf_fields
 
 GFF_ATTRIBUTE_SYNTAX_VERSION = 8
@@ -106,11 +105,6 @@ def _escape_maker_note_delimiters(text, source, feature):
             )
         output.append(field)
     return ";".join(output)
-
-
-def file_sha256(path):
-    with Path(path).open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def validate_attributes(text):

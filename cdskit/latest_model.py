@@ -3,13 +3,18 @@
 
 import argparse
 from filelock import FileLock
-import hashlib
 import json
-import os
 import re
-import tempfile
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+
+from cdskit.atomicio import (
+    atomic_output_paths,
+    atomic_write_json,
+    validate_distinct_paths,
+)
+from cdskit.localize_runtime import offline_requested
+from cdskit.provenance import file_digest
 
 RELEASES_URL = "https://api.github.com/repos/kfuku52/cdskit/releases"
 DOWNLOAD_PREFIX = "https://github.com/kfuku52/cdskit/releases/download/"
@@ -107,12 +112,18 @@ def latest_model(
 
 
 def verify(path, expected):
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    if digest.hexdigest() != expected:
+    if file_digest(path) != expected:
         raise ValueError(f"CDSKIT model checksum mismatch: {path}")
+
+
+def _cache_component(name):
+    return (
+        isinstance(name, str)
+        and bool(name)
+        and name not in {".", ".."}
+        and PureWindowsPath(name).name == name
+        and Path(name).name == name
+    )
 
 
 def resolve(
@@ -125,76 +136,58 @@ def resolve(
     model_family=None,
     feature_schema=None,
 ):
-    if (
-        not namespace
-        or namespace in {".", ".."}
-        or "/" in namespace
-        or "\\" in namespace
-    ):
+    if not _cache_component(namespace):
         raise ValueError("Model selection namespace must be one directory name")
     cache = Path(cache_dir).resolve() / namespace
     cache.mkdir(parents=True, exist_ok=True)
     manifest = cache / "selection.json"
-    with FileLock(str(cache / "selection.lock")):
-        if manifest.exists():
-            spec = json.loads(manifest.read_text())
-            if Path(spec["filename"]).name != spec["filename"]:
-                raise ValueError("Invalid cached CDSKIT model filename")
-            if not _matches_selection(spec, model_family, feature_schema):
+    lock = cache / "selection.lock"
+    with FileLock(str(lock)):
+        cached = manifest.exists()
+        if cached:
+            spec = json.loads(manifest.read_text(encoding="utf-8"))
+        else:
+            if not allow_download or offline_requested():
+                raise FileNotFoundError(
+                    "No selected CDSKIT model in cache and model download is disabled"
+                )
+            spec = (
+                selector()
+                if selector is not None
+                else latest_model(
+                    model_family=model_family,
+                    feature_schema=feature_schema,
+                    opener=opener,
+                )
+            )
+        if not _cache_component(spec["filename"]):
+            raise ValueError("Invalid CDSKIT model filename")
+        if not _matches_selection(spec, model_family, feature_schema):
+            if cached:
                 raise ValueError(
                     "Frozen model selection does not match the requested family/schema; use a separate namespace"
                 )
-            path = cache / spec["filename"]
-            verify(path, spec["sha256"])
-            return path
-        if not allow_download or os.environ.get("CDSKIT_OFFLINE", "").lower() in {
-            "1",
-            "true",
-            "yes",
-            "t",
-            "y",
-            "on",
-        }:
-            raise FileNotFoundError(
-                "No selected CDSKIT model in cache and model download is disabled"
-            )
-        spec = (
-            selector()
-            if selector is not None
-            else latest_model(
-                model_family=model_family, feature_schema=feature_schema, opener=opener
-            )
-        )
-        if not _matches_selection(spec, model_family, feature_schema):
             raise ValueError(
                 "Selected checkpoint lacks the requested family/schema evidence"
             )
         path = cache / spec["filename"]
-        # Publish the selection only after a complete, verified download.
-        with tempfile.NamedTemporaryFile(dir=cache, delete=False) as stream:
-            temporary = Path(stream.name)
-            try:
-                with (opener or open_url)(spec["url"]) as response:
-                    total = 0
-                    for chunk in iter(lambda: response.read(1024 * 1024), b""):
-                        total += len(chunk)
-                        if total > 2 * 1024**3:
-                            raise ValueError("CDSKIT checkpoint exceeds 2 GiB")
-                        stream.write(chunk)
-                stream.close()
-                verify(temporary, spec["sha256"])
-                temporary.replace(path)
-            finally:
-                temporary.unlink(missing_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=cache, delete=False) as stream:
-            temporary = Path(stream.name)
-            try:
-                json.dump(spec, stream, indent=2)
-                stream.write("\n")
-                stream.close()
-                temporary.replace(manifest)
-            finally:
-                temporary.unlink(missing_ok=True)
+        validate_distinct_paths(inputs=[manifest, lock], outputs=[path])
+        if cached:
+            verify(path, spec["sha256"])
+            return path
+        with atomic_output_paths([path, manifest]) as (checkpoint, selection):
+            with (
+                (opener or open_url)(spec["url"]) as response,
+                open(checkpoint, "wb") as stream,
+            ):
+                total = 0
+                for chunk in iter(lambda: response.read(1024 * 1024), b""):
+                    total += len(chunk)
+                    if total > 2 * 1024**3:
+                        raise ValueError("CDSKIT checkpoint exceeds 2 GiB")
+                    stream.write(chunk)
+            verify(Path(checkpoint), spec["sha256"])
+            atomic_write_json(selection, spec, indent=2, ensure_ascii=True)
         return path
 
 

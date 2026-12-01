@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from importlib.metadata import PackageNotFoundError, version
 import json
+import math
 import os
 import platform
 from pathlib import Path
@@ -159,7 +160,10 @@ def compare_reports(
             "reason": "Environment differs: " + ", ".join(differences),
             "workloads": {},
         }
-    comparisons: dict[str, dict[str, Any]] = {}
+    comparisons: dict[str, dict[str, Any]] = {
+        name: {"status": "incomparable", "reason": "Workload absent from current run."}
+        for name in baseline["benchmarks"].keys() - current["benchmarks"].keys()
+    }
     for name, result in current["benchmarks"].items():
         previous = baseline["benchmarks"].get(name)
         if previous is None or previous.get("workload") != result.get("workload"):
@@ -168,33 +172,39 @@ def compare_reports(
                 "reason": "Workload differs or has no baseline.",
             }
             continue
-        if previous.get("output_sha256") != result.get("output_sha256"):
-            comparisons[name] = {
-                "status": "changed_output",
-                "reason": "Output changed; review correctness before comparing speed.",
-            }
-            continue
-        if not result.get("output_sha256"):
+        if not previous.get("output_sha256") or not result.get("output_sha256"):
             comparisons[name] = {
                 "status": "incomparable",
                 "reason": "No output fingerprint.",
             }
             continue
-        old_seconds = float(previous["median_seconds"])
-        ratio = (
-            float(result["median_seconds"]) / old_seconds if old_seconds > 0 else None
-        )
+        if previous["output_sha256"] != result["output_sha256"]:
+            comparisons[name] = {
+                "status": "changed_output",
+                "reason": "Output changed; review correctness before comparing speed.",
+            }
+            continue
+        seconds = (previous.get("median_seconds"), result.get("median_seconds"))
+        if not all(
+            isinstance(t, (int, float)) and math.isfinite(t) and t > 0 for t in seconds
+        ):
+            comparisons[name] = {
+                "status": "incomparable",
+                "reason": "Median times must be positive and finite.",
+            }
+            continue
+        ratio = result["median_seconds"] / previous["median_seconds"]
         comparisons[name] = {
-            "status": "slowdown"
-            if ratio is not None and ratio > 1.0 + max_slowdown
-            else "ok",
+            "status": "slowdown" if ratio > 1.0 + max_slowdown else "ok",
             "time_ratio": ratio,
         }
     review = any(
         item["status"] in {"slowdown", "changed_output"}
         for item in comparisons.values()
     )
-    comparable = any(item["status"] == "ok" for item in comparisons.values())
+    comparable = comparisons and all(
+        item["status"] == "ok" for item in comparisons.values()
+    )
     return {
         "status": "review" if review else "ok" if comparable else "incomparable",
         "workloads": comparisons,

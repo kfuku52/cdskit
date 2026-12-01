@@ -85,12 +85,18 @@ def main() -> None:
         summary.write(
             "| Workload | Median seconds | Current / previous | Status |\n|---|---:|---:|---|\n"
         )
-        for name, result in report["benchmarks"].items():
+        for name in sorted(
+            report["benchmarks"].keys() | comparison["workloads"].keys()
+        ):
+            result = report["benchmarks"].get(name)
             delta = comparison["workloads"].get(name, {})
             ratio = delta.get("time_ratio")
             ratio_text = "—" if ratio is None else f"{ratio:.2f}"
+            median_text = (
+                f"{result['median_seconds']:.6f}" if result is not None else "—"
+            )
             summary.write(
-                f"| {name} | {result['median_seconds']:.6f} | {ratio_text} | {delta.get('status', 'not compared')} |\n"
+                f"| {name} | {median_text} | {ratio_text} | {delta.get('status', 'not compared')} |\n"
             )
         summary.write(
             f"\nProcess peak RSS: {report['process_peak_rss_bytes']} bytes. Full environment and output fingerprints are in the artifact.\n"

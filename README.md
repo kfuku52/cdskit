@@ -25,7 +25,8 @@ Stable packages are available from [Bioconda](https://anaconda.org/bioconda/cdsk
 
 ```bash
 conda create -n cdskit -c conda-forge -c bioconda --strict-channel-priority \
-  cdskit 'python>=3.11' 'biopython>=1.80' 'numpy>=1.23' 'matplotlib-base>=3.6' 'filelock>=3.12'
+  cdskit 'python>=3.11' 'biopython>=1.80' 'numpy>=1.23' 'matplotlib-base>=3.6' \
+  'filelock>=4.2.1' 'pillow>=13.0.0'
 conda activate cdskit
 cdskit --help
 ```
@@ -101,8 +102,9 @@ cdskit pad --seq_file input.fasta | cdskit mask | cdskit translate | \
   cdskit aggregate --expression ':.*' > output.faa
 ```
 
-Named sequence outputs replace existing files without prompting; use a new path
-to retain an earlier result. See [output handling](wiki/Installation-and-dependencies.md#output-file-permissions).
+Named sequence outputs replace existing files without prompting. Give each
+concurrent job its own output paths, including reports and sidecar files.
+See [output handling](wiki/Installation-and-dependencies.md#output-file-permissions).
 
 Only one output per command may use standard output. When writing a report to
 `--report -`, send the sequence output to a file.

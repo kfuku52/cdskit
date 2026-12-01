@@ -12,10 +12,12 @@ def select_records(records, identifiers, *, require_all=True, reject_duplicates=
     wanted = set(identifiers)
     seen = set()
     for record in records:
-        if record.id in seen and reject_duplicates:
+        if reject_duplicates and record.id in seen:
             raise ValueError(f"Duplicate sequence ID: {record.id}")
-        seen.add(record.id)
-        if record.id in wanted:
+        selected = record.id in wanted
+        if reject_duplicates or selected:
+            seen.add(record.id)
+        if selected:
             yield record
     if require_all and wanted - seen:
         raise ValueError(f"Missing sequence IDs: {sorted(wanted - seen)}")

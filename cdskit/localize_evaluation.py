@@ -254,7 +254,6 @@ def _bootstrap_draws(
         metric_fn is compute_multilabel_metrics
         and target.dtype.kind in "biuf"
         and np.isin(target[~np.isnan(target)], [0, 1]).all()
-        and len(labels) > 0
         and len(set(labels)) == len(labels)
     ):
         truth, observed = observed_targets(target)

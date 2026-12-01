@@ -49,7 +49,7 @@ def test_bulk_codon_summary_matches_scalar_iupac(code):
 
 
 @pytest.mark.parametrize("unknown", [0, 0.4, 1])
-@pytest.mark.parametrize("labels", [["a", "b", "c"], ["a", "a", "c"], []])
+@pytest.mark.parametrize("labels", [["a", "b", "c"], ["a", "a", "c"]])
 def test_bootstrap_summaries_match_row_resampling(unknown, labels):
     rng = np.random.default_rng(43)
     target = rng.integers(2, size=(37, len(labels))).astype(float)
@@ -64,7 +64,6 @@ def test_bootstrap_summaries_match_row_resampling(unknown, labels):
         arguments = dict(groups=groups, labels=labels, iterations=23, seed=seed)
 
         def same_result(left, right):
-            # Empty label sets retain the legacy NaN fields as well.
             assert json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
         same_result(
@@ -79,6 +78,20 @@ def test_bootstrap_summaries_match_row_resampling(unknown, labels):
             ),
             paired_cluster_bootstrap(target, a, b, metric_fn=callback, **arguments),
         )
+
+
+def test_zero_defined_labels_are_rejected_before_evaluation():
+    target = np.zeros((1, 0))
+    with pytest.raises(ValueError, match="At least one target label"):
+        compute_multilabel_metrics(target, target, [])
+    with pytest.raises(ValueError, match="At least one target label"):
+        cluster_bootstrap(target, target, ["g"], [], compute_multilabel_metrics)
+    with pytest.raises(ValueError, match="At least one target label"):
+        paired_cluster_bootstrap(
+            target, target, target, ["g"], [], compute_multilabel_metrics
+        )
+    assert compute_multilabel_metrics([[0]], [[0]], ["a"])["macro_f1"] == 0
+    assert compute_multilabel_metrics([[np.nan]], [[0]], ["a"])["macro_f1"] is None
 
 
 @pytest.mark.parametrize(

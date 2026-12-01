@@ -14,9 +14,11 @@ def platform_coverage_required(paths: list[str]) -> bool:
         "cdskit/localize_models.py",
         "cdskit/localize_runtime.py",
         "cdskit/localize_pipeline.py",
+        "cdskit/localize_pipeline_stages.py",
         "cdskit/localize_pipeline_config.py",
         "cdskit/localize_frozen_evaluation.py",
         "cdskit/localize_model.py",
+        "cdskit/localize_pickle.py",
         "cdskit/localize.py",
         "cdskit/localize_learn.py",
         "cdskit/targetp_oof_cache.py",
@@ -86,7 +88,12 @@ def main() -> None:
         output.write("core_matrix=" + json.dumps(matrix) + "\n")
     print(
         json.dumps(
-            {"platform_coverage": platform_coverage_required(paths), "matrix": matrix},
+            {
+                "platform_coverage": any(
+                    row["os"] != "ubuntu-latest" for row in matrix
+                ),
+                "matrix": matrix,
+            },
             indent=2,
         )
     )

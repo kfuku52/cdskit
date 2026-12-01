@@ -5,6 +5,7 @@ from cdskit.cliutil import CdskitArgumentParser, parse_bool, resolve_threads
 
 from cdskit.localize_model import LOCALIZATION_CLASSES, save_localize_model
 from cdskit.targetp_external_aug import (
+    _parse_class_thresholds,
     build_external_augmented_training_rows,
     split_external_train_calibration_rows,
 )
@@ -290,26 +291,6 @@ def _parse_grid(text):
     if len(values) == 0:
         raise ValueError("threshold grid should contain at least one value.")
     return sorted(set(values))
-
-
-def _parse_class_thresholds(text):
-    if str(text or "").strip() == "":
-        return None
-    thresholds = {class_name: 1.0 for class_name in LOCALIZATION_CLASSES}
-    for part in str(text).split(","):
-        part = part.strip()
-        if part == "":
-            continue
-        if "=" not in part:
-            raise ValueError("--class_thresholds entries should be CLASS=VALUE.")
-        class_name, value = part.split("=", 1)
-        class_name = class_name.strip()
-        if class_name not in LOCALIZATION_CLASSES:
-            raise ValueError(
-                "Unknown class in --class_thresholds: {}".format(class_name)
-            )
-        thresholds[class_name] = float(value.strip())
-    return thresholds
 
 
 def build_parser():

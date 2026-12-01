@@ -26,7 +26,11 @@ from cdskit.codonutil import (
     get_forward_table,
     get_stop_codons,
 )
-from cdskit.draw import classify_codon, summarize_draw
+from cdskit.draw import (
+    classify_codon,
+    summarize_draw,
+    nonnegative_int_arg as _nonnegative_int_arg,
+)
 from cdskit.trimcodon import (
     choose_kept_codon_sites,
     summarize_codon_site as summarize_codon_site,
@@ -102,18 +106,6 @@ def _int_arg(name, value, default):
         raise ValueError(f"{name} must be greater than zero. Exiting.\n")
     if value > 20_000:
         raise ValueError(f"{name} must be <= 20000 for resource safety. Exiting.\n")
-    return value
-
-
-def _nonnegative_int_arg(name, value, default):
-    if value is None:
-        value = default
-    try:
-        value = int(value)
-    except (TypeError, ValueError):
-        raise ValueError(f"{name} must be an integer. Exiting.\n") from None
-    if value < 0:
-        raise ValueError(f"{name} must be greater than or equal to zero. Exiting.\n")
     return value
 
 

@@ -561,3 +561,59 @@ def test_header_mapping_yields_before_consuming_the_rest_of_the_fasta():
     assert next(map_fasta_headers(lines(), {"first": "renamed"})) == ">renamed\n"
     with pytest.raises(ValueError, match="single lines"):
         list(map_fasta_headers([">first\n"], {"first": "injected\n>record"}))
+
+
+def test_latest_model_publishes_checkpoint_and_selection_together(
+    tmp_path, monkeypatch
+):
+    import hashlib
+    from cdskit import latest_model
+    from cdskit.localize_runtime import PredictionRuntime, prediction_runtime
+
+    cache = tmp_path / "latest"
+    cache.mkdir()
+    checkpoint = cache / "model.pt"
+    checkpoint.write_bytes(b"prior")
+    spec = dict(
+        filename="model.pt", sha256=hashlib.sha256(b"test").hexdigest(), url="mock"
+    )
+
+    def fetch():
+        return latest_model.resolve(
+            tmp_path, selector=lambda: spec, opener=lambda _: io.BytesIO(b"test")
+        )
+
+    with (
+        prediction_runtime(PredictionRuntime(offline=True)),
+        pytest.raises(FileNotFoundError),
+    ):
+        fetch()
+    with monkeypatch.context() as ctx:
+
+        def fail(*args, **kwargs):
+            raise OSError("selection write failed")
+
+        ctx.setattr(latest_model, "atomic_write_json", fail)
+        with pytest.raises(OSError, match="selection write failed"):
+            fetch()
+    assert checkpoint.read_bytes() == b"prior"
+    assert not (cache / "selection.json").exists()
+    assert fetch().read_bytes() == b"test"
+    assert latest_model.resolve(tmp_path, allow_download=False) == checkpoint
+
+
+@pytest.mark.parametrize("reject", [False, True])
+def test_record_selection_duplicate_and_missing_ids(reject):
+    from types import SimpleNamespace
+    from cdskit.sequence_selection import select_records
+
+    records = [SimpleNamespace(id=key) for key in ["o", "o", "a", "a"]]
+    if reject:
+        with pytest.raises(ValueError, match="Duplicate sequence ID: o"):
+            list(select_records(records, ["a"], reject_duplicates=True))
+    else:
+        assert [
+            r.id for r in select_records(records, ["a"], reject_duplicates=False)
+        ] == ["a", "a"]
+        with pytest.raises(ValueError, match="Missing sequence IDs"):
+            list(select_records(records, ["absent"], reject_duplicates=False))

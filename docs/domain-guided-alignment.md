@@ -54,11 +54,26 @@ lower values sorted first. An optional `--species_tsv` with `gene_id` and
 `species` prioritizes representing distinct species. If the references have
 no domain hits, selection uses these inputs and sequence IDs.
 
-Complete precomputed results skip domain searches. A separate reference or an
-incomplete table requires `--search_missing_domains` to search the missing
-sequences. Use `--domain_manifest` to verify input and table hashes, coordinate
-units and the E-value threshold. Set `--search_translated` to derive domain
-evidence automatically for DNA. To skip selection and reuse a pre-aligned
+Complete precomputed results skip domain searches and can be used offline.
+`--domain_manifest` verifies the input and table hashes, coordinate units,
+E-value threshold and, for DNA, the genetic code. A separate reference or an
+incomplete table requires `--search_missing_domains`.
+
+New manifests (version 2) identify the database by component filenames and
+SHA-256 digests, including the alias, listed volumes and shared indexes. A
+copy with the same names and bytes can supply missing results. CDSKIT hashes
+the components when writing a manifest or verifying a database for an
+additional search. Keep the database stable for the duration of the command.
+Supported aliases list local volumes and may reference local ID filter files.
+Manifest creation rejects nested aliases and unsupported alias directives.
+
+Version 1 manifests record sizes and modification times. When additional
+results are requested, CDSKIT searches all candidates and references against
+the selected database and uses those results for the alignment. The saved
+TSV stays available for reuse. Without a manifest, CDSKIT searches only the
+missing sequences and the caller is responsible for database consistency.
+
+Set `--search_translated` to derive domain evidence automatically for DNA. To skip selection and reuse a pre-aligned
 backbone, supply `--backbone_file` in the alignment alphabet (AA for codon).
 
 MAFFT adds remaining sequences while retaining insertion columns. Output IDs,

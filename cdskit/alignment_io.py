@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import csv
-import gzip
 import hashlib
+import shutil
 import sys
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, nullcontext
@@ -13,6 +13,7 @@ from pathlib import Path
 from Bio.SeqIO.FastaIO import SimpleFastaParser
 
 from cdskit.atomicio import atomic_output_paths, validate_distinct_paths
+from cdskit.provenance import file_digest as file_digest
 from cdskit.sequence_io import open_text
 from cdskit.translate import translate_sequence_string
 
@@ -86,14 +87,8 @@ def sequence_digest(sequences):
     return hasher.hexdigest()
 
 
-def file_digest(path):
-    with Path(path).open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
-
-
 def write_table(path, header, rows, *, quoting=csv.QUOTE_MINIMAL):
-    opener = gzip.open if Path(path).suffix.lower() == ".gz" else open
-    with opener(path, "wt", encoding="utf-8", newline="") as handle:
+    with open_text(path, "wt", newline="") as handle:
         writer = csv.writer(
             handle,
             delimiter="\t",
@@ -103,6 +98,18 @@ def write_table(path, header, rows, *, quoting=csv.QUOTE_MINIMAL):
         )
         writer.writerow(header)
         writer.writerows(rows)
+
+
+def copy_to_stdout(path):
+    # Preserve the exact UTF-8/LF bytes used by file digests across platforms.
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is not None:
+        sys.stdout.flush()
+        with Path(path).open("rb") as source:
+            shutil.copyfileobj(source, buffer)
+    else:
+        with open_text(path) as source:
+            shutil.copyfileobj(source, sys.stdout)
 
 
 @contextmanager

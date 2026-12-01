@@ -19,11 +19,7 @@ COMMAND_PATHS = {
     name: CommandPaths()
     for name in (
         "hammer",
-        "label",
-        "longestorf",
-        "longestcds",
         "mask",
-        "pad",
         "parsegb",
         "rmseq",
         "translate",
@@ -32,10 +28,13 @@ COMMAND_PATHS = {
 }
 COMMAND_PATHS.update(
     {
+        "label": CommandPaths(
+            inputs=("seqfile", "mapping_in"), outputs=("outfile", "mapping_out")
+        ),
         "concat": CommandPaths(inputs=("genes_tsv", "taxa_tsv"), outputs=()),
         "accession2fasta": CommandPaths(inputs=("accession_file",)),
         "aggregate": CommandPaths(
-            inputs=("seqfile", "group_table", "hit_table"),
+            inputs=("seqfile", "group_table", "hit_table", "orf_transcripts"),
             outputs=("outfile", "selection_report"),
         ),
         "regroup": CommandPaths(
@@ -101,14 +100,12 @@ def command_paths(args: Namespace) -> tuple[list[str], list[str]]:
     spec = COMMAND_PATHS[args.command]
     inputs = [getattr(args, name, None) for name in spec.inputs]
     if args.command == "localize" and args.model:
-        # An alias is not a file named after the alias. Its resolved cache file
-        # is checked by localize_main before the model is loaded.
-        model_path = Path(str(args.model)).expanduser()
-        if not model_path.exists() and not model_path.is_symlink():
+        from cdskit.localize_models import is_pretrained_localize_model_alias
+
+        if is_pretrained_localize_model_alias(args.model):
             inputs = [args.seqfile]
         else:
-            # Model loading explicitly expands '~', unlike ordinary file I/O.
-            inputs = [args.seqfile, str(model_path)]
+            inputs = [args.seqfile, str(Path(str(args.model).strip()).expanduser())]
     outputs = [getattr(args, name, None) for name in spec.outputs]
     if args.command in ("gapjust", "intersection") and args.ingff is not None:
         outputs.append(args.outgff)

@@ -13,6 +13,7 @@ from Bio.Data import CodonTable
 from Bio.Seq import Seq, UndefinedSequenceError
 from Bio.SeqFeature import ExactPosition, UnknownPosition
 
+from cdskit.codonutil import analyze_codon
 from cdskit.output_bundle import new_directory
 from cdskit.sequence_io import open_text
 
@@ -160,7 +161,18 @@ def inspect_feature(record, feature, number, sources):
                     and seq[:3] in table.start_codons
                 ):
                     aa = "M" + aa[1:]
-                protein = aa.removesuffix("*")
+                last = loc.parts[-1]
+                end = last.start if last.strand == -1 else last.end
+                if (
+                    type(end) is ExactPosition
+                    and "partial" not in q
+                    and analyze_codon(
+                        seq[-3:], table.id, "complete_terminal"
+                    ).definite_stop
+                ):
+                    protein = aa[:-1]
+                else:
+                    protein = aa.removesuffix("*")
                 if "*" in protein:
                     reasons.append("internal_stop")
                 if "translation" in q:

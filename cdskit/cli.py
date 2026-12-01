@@ -829,9 +829,13 @@ p_label.add_argument(
     help="default=%(default)s: Make sequence labels unique by adding suffix (_1, _2, ...).",
 )
 p_label.add_argument(
-    "--mapping-in", default="", help="Apply a frozen old_name/new_name TSV."
+    "--mapping_in",
+    "--mapping-in",
+    default="",
+    help="Apply a frozen old_name/new_name TSV.",
 )
 p_label.add_argument(
+    "--mapping_out",
     "--mapping-out",
     default="",
     help="Export old_name/new_name TSV alongside sequences.",

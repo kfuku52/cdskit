@@ -9,17 +9,16 @@ from cdskit.targetp_oof_cache import (
     _save_oof_fold_npz as _save_oof_fold_npz,
     _load_oof_fold_npz as _load_oof_fold_npz,
 )
-from contextlib import contextmanager
 import json
 import os
 import sys
-import warnings
 
 from cdskit.localize_schema import CURRENT_FEATURE_SCHEMA, model_feature_schema
 
 import numpy as np
 
 from cdskit.localize_model import (
+    _targetp_sklearn_single_thread_context as _sklearn_single_thread_context,
     _targetp_sp_scan_features as _targetp_sp_scan_features,
     _targetp_ctp_ltp_sequence_features as _targetp_ctp_ltp_sequence_features,
     FEATURE_NAMES,
@@ -551,23 +550,6 @@ def _build_ctp_ltp_specialist_features(rows, base_prob, prob_a, prob_b, class_na
         dtype=np.float64,
     ).reshape((-1, 1))
     return np.hstack([seq_features, prob_features, plant_flag])
-
-
-@contextmanager
-def _sklearn_single_thread_context():
-    try:
-        from threadpoolctl import threadpool_limits
-    except ImportError:
-        yield
-        return
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore",
-            message=r"\s*Found Intel OpenMP.*",
-            category=RuntimeWarning,
-        )
-        with threadpool_limits(limits=1):
-            yield
 
 
 def _fit_sklearn_model(model, features, y):

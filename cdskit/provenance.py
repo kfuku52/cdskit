@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from os import PathLike
 
 
 def json_rows_digest(rows, *, sort_keys=False):
@@ -16,9 +17,6 @@ def json_rows_digest(rows, *, sort_keys=False):
     return digest.hexdigest()
 
 
-def file_digest(path):
-    digest = hashlib.sha256()
+def file_digest(path: str | PathLike[str]) -> str:
     with open(path, "rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        return hashlib.file_digest(stream, "sha256").hexdigest()

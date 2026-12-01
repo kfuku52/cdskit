@@ -123,6 +123,13 @@ _FALLBACK_SUFFIX_HELP_RULES = (
 )
 
 
+def validate_fraction(name: str, value: float) -> float:
+    value = float(value)
+    if not 0 <= value <= 1:
+        raise ValueError(f"{name} should be between 0 and 1 inclusive. Exiting.\n")
+    return value
+
+
 def _humanize_option_name(name: str) -> str:
     return " ".join(_TOKEN_LABELS.get(token, token) for token in name.split("_"))
 

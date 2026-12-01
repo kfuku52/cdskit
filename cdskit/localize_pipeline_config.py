@@ -13,6 +13,7 @@ from cdskit.localize_labels import validate_label_evidence
 from cdskit.localize_model import to_canonical_aa_sequence
 from cdskit.localize_schema import CURRENT_FEATURE_SCHEMA
 from cdskit.localize_decision import SAFE_POLICY, LEGACY_POLICY, sequence_quality
+from cdskit.provenance import file_digest as file_digest
 from cdskit.tsvio import read_tsv
 
 
@@ -70,14 +71,6 @@ def digest(value):
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, allow_nan=False).encode()
     ).hexdigest()
-
-
-def file_digest(path):
-    result = hashlib.sha256()
-    with open(path, "rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            result.update(block)
-    return result.hexdigest()
 
 
 def _unique_mapping(pairs):

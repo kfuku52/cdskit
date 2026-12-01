@@ -12,6 +12,8 @@ def observed_targets(target, observation_mask=None):
     values = np.asarray(target, dtype=np.float32)
     if values.ndim != 2:
         raise ValueError("Targets must be a two-dimensional matrix.")
+    if values.shape[1] == 0:
+        raise ValueError("At least one target label is required.")
     mask = ~np.isnan(values)
     if observation_mask is not None:
         supplied = np.asarray(observation_mask)

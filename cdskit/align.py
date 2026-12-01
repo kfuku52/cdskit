@@ -7,7 +7,6 @@ import gzip
 import io
 import math
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +17,7 @@ from pathlib import Path
 from cdskit.alignment_io import (
     GAPS,
     alignment_sequences,
+    copy_to_stdout,
     read_fasta,
     staged_outputs,
     write_fasta,
@@ -33,6 +33,7 @@ from cdskit.domain_search import (
     validate_domain_manifest,
 )
 from cdskit.sequence_io import open_text
+from cdskit.tsvio import validate_fieldnames
 
 RESIDUE_RUN = re.compile(r"[^.-]+")
 
@@ -116,26 +117,30 @@ def write_column_map(original, final, column_map):
         ):
             raise ValueError(f"MAFFT changed the backbone alignment for {gene}")
 
-    occupied = compress(range(1, len(old_columns) + 1), old_columns)
-    with column_map.open("w", newline="") as handle:
-        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
-        writer.writerow(("alignment_column", "backbone_column"))
-        writer.writerows(
-            (i, next(occupied) if present else "")
-            for i, present in enumerate(new_columns, 1)
+    if column_map is not None:
+        occupied = compress(range(1, len(old_columns) + 1), old_columns)
+        write_table(
+            column_map,
+            ("alignment_column", "backbone_column"),
+            (
+                (i, next(occupied) if present else "")
+                for i, present in enumerate(new_columns, 1)
+            ),
         )
 
 
 def _annotations(path, field, convert):
     if path is None:
         return {}
-    with open_text(path) as handle:
-        rows = csv.DictReader(handle, delimiter="\t")
-        fields = rows.fieldnames or []
-        if not {"gene_id", field} <= set(fields) or len(fields) != len(set(fields)):
-            raise ValueError(f"Invalid annotation columns in {path}.")
+    with open_text(path, encoding="utf-8-sig", newline="") as handle:
+        rows = csv.DictReader(handle, delimiter="\t", strict=True)
+        validate_fieldnames(rows.fieldnames, path, ("gene_id", field))
         result = {}
         for row in rows:
+            if None in row or None in row.values():
+                raise ValueError(
+                    f"Annotation row width mismatch in {path} at line {rows.line_num}."
+                )
             gene = row["gene_id"]
             if not gene or gene in result:
                 raise ValueError(
@@ -199,6 +204,7 @@ def _query_domains(args, candidates, query, seq_type, scratch, shared):
     # reference separately instead of lending it another sequence's hits.
     distinct = {g: seq for g, seq in query.items() if g not in shared}
     union = candidates | {g: seq for g, seq in distinct.items() if g not in candidates}
+    separate = {g: seq for g, seq in distinct.items() if g in candidates}
     existing = None
     expected_database = None
     if args.rpsblast_tsv:
@@ -207,8 +213,15 @@ def _query_domains(args, candidates, query, seq_type, scratch, shared):
                 args.domain_manifest, args.rpsblast_tsv, seq_type, candidates, args
             )
         existing = read_domains(args.rpsblast_tsv, seq_type, union)
+        if (
+            args.search_missing_domains
+            and expected_database is not None
+            and "file_sha256" not in expected_database
+            and (separate or union.keys() - existing.keys())
+        ):
+            # A v1 manifest cannot establish content identity for an extension.
+            existing = expected_database = None
     domains = annotate(union, args, seq_type, scratch, existing, expected_database)
-    separate = {g: seq for g, seq in distinct.items() if g in candidates}
     if separate:
         alternate = annotate(
             separate,
@@ -328,9 +341,7 @@ def _backbone(args, candidates, target_type, scratch):
     return selected, evidence, profiles, None
 
 
-def _align_backbone(args, candidates, target_type, scratch):
-    executable = tool_path("mafft")
-    threads = resolve_threads(args.threads)
+def _align_backbone(args, candidates, target_type, scratch, threads):
     selected, evidence, profiles, provided = _backbone(
         args, candidates, target_type, scratch
     )
@@ -349,14 +360,14 @@ def _align_backbone(args, candidates, target_type, scratch):
                 if len(selected) < len(candidates)
                 else ["--auto"]
             )
-            _run_mafft(executable, source, core, target_type, threads, options)
+            _run_mafft(tool_path("mafft"), source, core, target_type, threads, options)
     if len(selected) < len(candidates):
         fragments = scratch / "fragments.fa"
         write_fasta(
             fragments, candidates, (gene for gene in candidates if gene not in selected)
         )
         _run_mafft(
-            executable,
+            tool_path("mafft"),
             core,
             result,
             target_type,
@@ -456,6 +467,7 @@ def _validate_options(args):
 
 def align_main(args):
     _validate_options(args)
+    threads = resolve_threads(args.threads)
     raw = read_fasta(args.seqfile)
     target_type = "dna" if args.seq_type == "dna" else "aa"
     candidates = alignment_sequences(raw, args.seq_type, args.codontable, args.aa_file)
@@ -485,7 +497,7 @@ def align_main(args):
         }
         if args.strategy == "query_backbone":
             msa, selected, evidence, profiles, original = _align_backbone(
-                args, candidates, target_type, scratch
+                args, candidates, target_type, scratch, threads
             )
         else:
             selected = None
@@ -499,16 +511,14 @@ def align_main(args):
                     source,
                     msa,
                     target_type,
-                    resolve_threads(args.threads),
+                    threads,
                     ["--auto"],
                 )
         final = _write_output(
             msa, candidates, selected, files["alignment"], raw_codons, args.codontable
         )
         if selected is not None:
-            write_column_map(
-                original, final, files.get("columns", scratch / "column-map.tsv")
-            )
+            write_column_map(original, final, files.get("columns"))
             if "report" in files:
                 _write_report(files["report"], candidates, selected, evidence, profiles)
             print(
@@ -518,5 +528,4 @@ def align_main(args):
             )
         for key, value in staged.items():
             if value == "-":
-                with files[key].open(encoding="utf-8") as handle:
-                    shutil.copyfileobj(handle, sys.stdout)
+                copy_to_stdout(files[key])

@@ -148,7 +148,7 @@ tests restricted to `tests/ml`, or
 documentation paths alone do not require those platform jobs. A version bump in
 `cdskit/__init__.py` does trigger core/platform coverage, including when bundled
 with documentation changes. Relevant pull requests use four core combinations;
-relevant pushes, scheduled and manual runs cover all nine. Short validation jobs share a
+relevant pushes, scheduled and manual runs cover all eight. Short validation jobs share a
 single environment; superseded runs are cancelled.
 
 The weekly security workflow also audits the normal GPU-capable ML resolution,

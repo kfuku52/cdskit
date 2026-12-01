@@ -30,6 +30,8 @@ may share a prefix.
 
 ## Key options
 
+- `--mapping_in PATH` applies an old_name/new_name TSV before editing IDs.
+- `--mapping_out PATH` writes the final ID map alongside a named sequence output. Both mapping options take file paths. The spellings `--mapping-in` and `--mapping-out` are also accepted.
 - `--replace_chars FROM--TO`: Character replacement rule; empty by default.
 - `--clip_len INT`: Maximum ID length; `0` disables clipping.
 - `--unique yes|no`: Add suffixes to duplicate IDs; default `no`.

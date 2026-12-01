@@ -10,6 +10,7 @@ from cdskit.localize_labels import masked_bce, require_observed
 from cdskit.localize_bilstm import (
     DEFAULT_AA_TO_IDX,
     PAD_INDEX,
+    _prepare_feature_matrix,
     require_torch,
     resolve_torch_device,
 )
@@ -242,22 +243,6 @@ def _build_multilabel_cnn_module(
             return self.classifier(self.dropout(x))
 
     return MultilabelCnnClassifier()
-
-
-def _prepare_feature_matrix(feature_matrix, n_row):
-    if feature_matrix is None:
-        return None, None, None
-    feat = np.asarray(feature_matrix, dtype=np.float32)
-    if feat.ndim != 2:
-        raise ValueError("feature_matrix should be 2D array.")
-    if int(feat.shape[0]) != int(n_row):
-        txt = "feature_matrix row count mismatch: expected {}, got {}."
-        raise ValueError(txt.format(int(n_row), int(feat.shape[0])))
-    feat_mean = feat.mean(axis=0).astype(np.float32)
-    feat_scale = feat.std(axis=0).astype(np.float32)
-    feat_scale[feat_scale < 1.0e-6] = 1.0
-    feat_norm = (feat - feat_mean[np.newaxis, :]) / feat_scale[np.newaxis, :]
-    return feat_norm.astype(np.float32), feat_mean, feat_scale
 
 
 def _class_pos_weight(label_matrix):

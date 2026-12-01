@@ -266,7 +266,9 @@ Source qualifiers come from a unique source feature spanning the CDS. Ambiguous 
   exclude the whole ambiguous choice. Gene names are case-sensitive.
 
 The translation check honors the annotated table and complete alternative
-start codons. Pseudogenes, unresolved translation exceptions, internal stops,
+start codons. For tables 27, 28 and 31, a dual-coding codon translates as an
+amino acid internally and can terminate at an explicitly complete 3′ end.
+Pseudogenes, unresolved translation exceptions, internal stops,
 incomplete codons, invalid frames, unavailable sequences and annotation
 mismatches are recorded for review. A missing annotated protein is marked
 unavailable. Review apparent gene loss and partial mitochondrial stop codons

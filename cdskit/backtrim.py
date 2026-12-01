@@ -10,6 +10,7 @@ from functools import partial
 
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
+from cdskit.backalign import get_record_map
 from cdskit.translate import translate_sequence_string
 from cdskit.atomicio import (
     atomic_output_paths,
@@ -44,16 +45,6 @@ def check_same_seq_num(cdn_records, pep_records):
     )
     if len(cdn_records) != len(pep_records):
         raise ValueError(err_txt)
-
-
-def get_record_map(records, label):
-    record_map = dict()
-    for record in records:
-        if record.id in record_map:
-            txt = "Sequence IDs must be unique in {}. Duplicated ID: {}"
-            raise ValueError(txt.format(label, record.id))
-        record_map[record.id] = record
-    return record_map
 
 
 def reorder_aa_records_by_cds_ids(cdn_records, pep_records):

@@ -21,6 +21,9 @@ cdskit validate --seq_file alignment.fasta --codon_table 1 --report validate.jso
 
 ## Key options
 
+- `--profile quality` generates the summary and optional report. The strict
+  `dna`, `protein`, and `codon` profiles validate FASTA input and signal success
+  or failure through the exit status.
 - `--codon_table INT`: NCBI codon table ID used for internal stop checks.
 - `--report PATH`: Optional output report path (`.json` or tab-separated text).
   No report file is produced unless this option is specified. Use `--report -`

@@ -171,3 +171,18 @@ def test_validate_stdout_report_is_one_table(tmp_path, capsys):
     assert metrics["num_sequences"] == "2"
     assert metrics["ambiguous_codon_rate"] == "0.4"
     assert metrics["num_sequences_with_issues"] == "2"
+
+
+def test_strict_validation_rejects_quality_report(tmp_path):
+    from cdskit.cli import main
+
+    source, report = tmp_path / "in.fa", tmp_path / "quality.tsv"
+    source.write_text(">a\nATG\n")
+    report.write_text("previous report\n")
+    assert (
+        main(
+            ["validate", "--profile", "dna", "-s", str(source), "--report", str(report)]
+        )
+        == 1
+    )
+    assert report.read_text() == "previous report\n"

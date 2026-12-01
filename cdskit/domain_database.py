@@ -14,13 +14,32 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse
-from urllib.request import urlopen
+from urllib.request import url2pathname, urlopen
 
 from filelock import SoftFileLock
+
+from cdskit.provenance import file_digest
 
 PFAM_URL = "https://ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/little_endian/Pfam_LE.tar.gz"
 PFAM_FILE = re.compile(r"Pfam(?:\.\d+)?\.[A-Za-z0-9]+")
 VOLUME_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+# NCBI SeqDB_GetFileExtensions and makeprofiledb profile sidecars.
+SHARED_INDEXES = frozenset("pdb pos pot ptf pto pjs".split())
+ALIAS_LIST_FIELDS = {"OIDLIST", "GILIST", "TILIST", "SEQIDLIST", "TAXIDLIST"}
+ALIAS_SCALAR_FIELDS = {
+    "TITLE",
+    "NSEQ",
+    "LENGTH",
+    "FIRST_OID",
+    "LAST_OID",
+    "MEMB_BIT",
+    "OID_MASK_TYPE",
+}
+VOLUME_EXTENSIONS = SHARED_INDEXES.union(
+    "pin phr psq pni pnd psi psd ppi ppd paa pab pac pog phi phd pti ptd pxm "
+    "loo rps aux freq blocks wcounts obsr".split()
+)
 
 
 @dataclass(frozen=True)
@@ -28,9 +47,78 @@ class ProfileDatabase:
     prefix: Path
     identity: dict
 
+    def input_paths(self) -> list[Path]:
+        parent = self.prefix.parent
+        paths = [parent / name for name in self.identity["files"]]
+        paths.extend(
+            parent / (name + "-lock")
+            for name in self.identity["files"]
+            if name.endswith((".pdb", ".ptf"))
+        )
+        alias = parent / (self.prefix.name + ".pal")
+        if alias.is_file():
+            paths.extend(
+                parent / fields[1]
+                for fields in _alias_fields(alias)
+                if fields[0] in ALIAS_LIST_FIELDS and len(fields) == 2
+            )
+        if "source_url" in self.identity:
+            paths.append(parent)
+            source = urlparse(self.identity["source_url"])
+            if source.scheme == "file":
+                paths.append(Path(url2pathname(source.path)))
+        return paths
 
-def database_files(prefix: Path) -> list[Path]:
-    """Check every volume behind a split or single-volume RPS database."""
+    def content_identity(self) -> dict:
+        alias = self.prefix.with_name(self.prefix.name + ".pal")
+        names = set(self.identity["files"])
+        if alias.is_file():
+            names.update(_manifest_alias_inputs(alias))
+        return {
+            **{
+                k: v
+                for k, v in self.identity.items()
+                if k in {"source_url", "archive_sha256"}
+            },
+            "file_sha256": {
+                name: file_digest(self.prefix.parent / name) for name in sorted(names)
+            },
+        }
+
+
+def _alias_fields(alias):
+    for line in alias.read_text(encoding="utf-8").splitlines():
+        # Free-form titles may include apostrophes or unmatched quotation marks.
+        parts = line.strip().split(maxsplit=1)
+        if parts and not parts[0].startswith("#"):
+            yield shlex.split(line, comments=True) if parts[0] == "DBLIST" else parts
+
+
+def _manifest_alias_inputs(alias):
+    for fields in _alias_fields(alias):
+        key = fields[0]
+        if key == "DBLIST":
+            if any(
+                name != alias.stem and (alias.parent / (name + ".pal")).is_file()
+                for name in fields[1:]
+            ):
+                raise ValueError(
+                    f"Nested database aliases cannot be fingerprinted: {alias}"
+                )
+        elif (
+            key in ALIAS_LIST_FIELDS
+            and len(fields) == 2
+            and VOLUME_NAME.fullmatch(fields[1])
+        ):
+            yield fields[1]
+        elif key not in ALIAS_SCALAR_FIELDS:
+            raise ValueError(
+                f"Unsupported manifest alias directive: {alias}: {' '.join(fields)}"
+            )
+
+
+def database_files(prefix: Path, *, legacy=False) -> list[Path]:
+    """List RPS and protein DB components, or reproduce a v1 cache inventory."""
     parent = prefix.parent
     alias = parent / (prefix.name + ".pal")
     names = [prefix.name]
@@ -38,13 +126,16 @@ def database_files(prefix: Path) -> list[Path]:
     if alias.is_file():
         files.append(alias)
         names = [
-            name
-            for line in alias.read_text(encoding="utf-8").splitlines()
-            if (fields := shlex.split(line, comments=True)) and fields[0] == "DBLIST"
-            for name in fields[1:]
+            name for f in _alias_fields(alias) if f[0] == "DBLIST" for name in f[1:]
         ]
         if not names or len(names) != len(set(names)):
             raise ValueError(f"Invalid database volume list: {alias}")
+        if not legacy:
+            files.extend(
+                path
+                for ext in SHARED_INDEXES
+                if (path := parent / f"{prefix.name}.{ext}").is_file()
+            )
     for name in names:
         if not VOLUME_NAME.fullmatch(name):
             raise ValueError(f"Database volume must be in {parent}: {name}")
@@ -52,14 +143,18 @@ def database_files(prefix: Path) -> list[Path]:
             file = parent / (name + extension)
             if not file.is_file() or not file.stat().st_size:
                 raise FileNotFoundError(f"Missing RPS-BLAST database volume: {file}")
-        files.extend(f for f in parent.glob(name + ".*") if f.is_file() and f != alias)
+        files.extend(
+            f
+            for f in parent.glob(name + ".*")
+            if (legacy or f.name[len(name) + 1 :] in VOLUME_EXTENSIONS) and f.is_file()
+        )
     return sorted(set(files))
 
 
-def _describe_database(prefix: Path) -> dict:
+def _describe_database(prefix: Path, *, legacy=False) -> dict:
     return {
         f.name: {"bytes": (info := f.stat()).st_size, "mtime_ns": info.st_mtime_ns}
-        for f in database_files(prefix)
+        for f in database_files(prefix, legacy=legacy)
     }
 
 
@@ -107,6 +202,7 @@ def _download(url: str, staging: Path) -> dict:
     _probe_database(prefix)
     archive.unlink()
     return dict(
+        schema_version=2,
         source_url=url,
         archive_sha256=digest.hexdigest(),
         files=files,
@@ -116,8 +212,13 @@ def _download(url: str, staging: Path) -> dict:
 def _cached_database(root: Path, url: str) -> ProfileDatabase:
     receipt = json.loads((root / "database.json").read_text(encoding="utf-8"))
     prefix = root / "Pfam"
-    if receipt["source_url"] != url or receipt["files"] != _describe_database(prefix):
+    legacy = receipt.get("schema_version", 1) == 1
+    if receipt["source_url"] != url or receipt["files"] != _describe_database(
+        prefix, legacy=legacy
+    ):
         raise ValueError(f"Cached RPS-BLAST database has changed: {root}")
+    if legacy:
+        receipt["files"] = _describe_database(prefix)
     return ProfileDatabase(prefix, receipt)
 
 

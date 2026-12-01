@@ -32,15 +32,16 @@ Use [Bioconda's channel order and strict priority](https://bioconda.github.io/in
 
 ```bash
 conda create -n cdskit -c conda-forge -c bioconda --strict-channel-priority \
-  cdskit 'python>=3.11' 'biopython>=1.80' 'numpy>=1.23' 'matplotlib-base>=3.6' 'filelock>=3.12'
+  cdskit 'python>=3.11' 'biopython>=1.80' 'numpy>=1.23' 'matplotlib-base>=3.6' \
+  'filelock>=4.2.1' 'pillow>=13.0.0'
 conda activate cdskit
 cdskit --version
 ```
 
-As checked on 2026-09-22, the
-[Bioconda 0.31.0 recipe](https://github.com/bioconda/bioconda-recipes/blob/master/recipes/cdskit/meta.yaml)
+As checked on 2026-12-01, the
+[Bioconda 0.32.0 recipe](https://github.com/bioconda/bioconda-recipes/blob/master/recipes/cdskit/meta.yaml)
 still declares Python >=3.8 and Biopython >=1.77, leaves NumPy unbounded,
-and omits Matplotlib and filelock.
+and omits Matplotlib, filelock and Pillow.
 The explicit requirements above are a workaround for that packaging mismatch,
 not extra CDSKIT features. They can be removed once the published recipe's
 runtime dependencies match upstream metadata. GitHub source installation
@@ -62,8 +63,9 @@ The GitHub pip installation includes:
 - [Biopython](https://biopython.org/) >=1.80 for sequence and GenBank I/O;
 - [NumPy](https://numpy.org/) >=1.23 for numerical operations;
 - [Matplotlib](https://matplotlib.org/) >=3.6 for `cdskit plot`;
-- [filelock](https://py-filelock.readthedocs.io/) >=3.12 for model-cache and
-  other cross-process locks.
+- [filelock](https://py-filelock.readthedocs.io/) >=4.2.1 for model-cache and
+  other cross-process locks;
+- [Pillow](https://python-pillow.org/) >=13.0.0 for raster image support.
 
 These dependencies are installed automatically.
 
@@ -182,3 +184,8 @@ created outputs are private (`0600`); explicitly change their permissions when
 sharing them. File ownership and ACLs are not copied. Windows retains its native
 permission behavior. Multiple outputs are staged before replacement and rolled
 back if a commit fails.
+
+Use one writer per destination. When running jobs in parallel, give each job
+its own directory if any output filenames overlap, including reports, maps,
+and manifests. Keep those destinations exclusive until the command finishes.
+Documented model and database download caches have their own locking rules.

@@ -209,14 +209,6 @@ def _parse_class_values(text, default):
     return out
 
 
-def _targetp_notp_specialist_training_matrix(model, rows):
-    return _targetp_notp_specialist_training_matrix_from_predictions(
-        model=model,
-        rows=rows,
-        prediction_rows=None,
-    )
-
-
 def _probabilities_from_prediction_row(row):
     return {
         class_name: float(row.get("p_{}".format(class_name), 0.0))

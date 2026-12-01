@@ -6,6 +6,20 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.6 — 2026-12-02
+
+- Verify conserved-domain databases by component SHA-256 when extending a
+  search. Complete version 1 results remain usable offline. Extending them
+  reruns all queries against the selected database.
+- Protect alignment and search inputs from output collisions, preserve UTF-8
+  and gzip reports, validate input tables and skip unused column-map output.
+- Handle dual-coding stops at complete GenBank CDS ends and reject evaluations
+  with zero target labels. Publish model checkpoints and selection data together.
+- Fix strict FASTA and label-mapping option handling, remove redundant sequence
+  and model processing, and report incomplete benchmark comparisons in CI.
+- Document exclusive CLI output paths for parallel jobs and update installation
+  instructions for the dependencies missing from the Bioconda recipe.
+
 ## 0.38.5 — 2026-11-28
 
 - Add MAFFT alignment for DNA, amino acids, and codons, with optional reference-guided

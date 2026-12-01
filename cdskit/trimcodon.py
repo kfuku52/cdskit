@@ -1,6 +1,5 @@
 import copy
 from itertools import chain
-import math
 import sys
 
 import numpy as np
@@ -12,6 +11,7 @@ from cdskit.codonarray import (
     select_codon_bytes,
 )
 
+from cdskit.cliutil import validate_fraction
 from cdskit.codonutil import (
     CODON_SEMANTICS_VERSION,
     CODON_AMBIGUOUS,
@@ -36,14 +36,6 @@ from cdskit.util import (
     write_seqs,
 )
 from cdskit.tsvio import write_sectioned_tsv
-
-
-def validate_fraction(name, value):
-    value = float(value)
-    if (not math.isfinite(value)) or (value < 0.0) or (value > 1.0):
-        txt = "{} should be between 0 and 1 inclusive. Exiting.\n"
-        raise ValueError(txt.format(name))
-    return value
 
 
 def summarize_codon_site(seq_strings, codon_site, codontable):

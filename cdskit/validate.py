@@ -372,6 +372,10 @@ def validate_main(args):
         from pathlib import Path
         from cdskit.fasta_contract import validate_fasta, validate_fasta_stream
 
+        if getattr(args, "report", ""):
+            raise ValueError("--report requires the quality validation profile.")
+        if args.inseqformat != "fasta":
+            raise ValueError("Strict validation profiles require FASTA input.")
         if args.seqfile == "-":
             validate_fasta_stream(sys.stdin, args.profile)
         else:

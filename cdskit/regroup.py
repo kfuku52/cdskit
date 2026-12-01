@@ -1,12 +1,11 @@
 """Audit rnaSPAdes transcript groups and split groups with complete locus evidence."""
 
 from collections import defaultdict
-import gzip
 from itertools import pairwise
-from pathlib import Path
 import re
 
 from cdskit.atomicio import atomic_output_paths, validate_distinct_paths
+from cdskit.sequence_io import open_text
 from cdskit.tsvio import json_cell, read_tsv_columns, write_tsv
 
 
@@ -24,12 +23,6 @@ REPORT_COLUMNS = (
     "bridge_transcripts",
     "bridge_junctions",
 )
-
-
-def open_text(path):
-    if Path(path).suffix == ".gz":
-        return gzip.open(path, "rt", encoding="utf-8")
-    return open(path, encoding="utf-8")
 
 
 def transcript_key(identifier):

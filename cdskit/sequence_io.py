@@ -1,19 +1,19 @@
-"""Read compressed annotation text independently of pipeline settings."""
+"""Open plain or compressed annotation text."""
 
 import bz2
 import gzip
 from pathlib import Path
 
 
-def open_text(path, mode="rt", errors="strict"):
+def open_text(path, mode="rt", errors="strict", *, newline=None, encoding="utf-8"):
     path = Path(path)
-    with path.open("rb") as probe:
-        magic = probe.read(3)
-    opener = (
-        gzip.open
-        if magic[:2] == b"\x1f\x8b" or path.suffix == ".gz"
-        else bz2.open
-        if magic == b"BZh" or path.suffix == ".bz2"
-        else open
-    )
-    return opener(path, mode, encoding="utf-8", errors=errors)
+    suffix = path.suffix.lower()
+    if mode.startswith("r"):
+        with path.open("rb") as probe:
+            magic = probe.read(3)
+        if magic.startswith(b"\x1f\x8b"):
+            suffix = ".gz"
+        elif magic == b"BZh":
+            suffix = ".bz2"
+    opener = gzip.open if suffix == ".gz" else bz2.open if suffix == ".bz2" else open
+    return opener(path, mode, encoding=encoding, errors=errors, newline=newline)

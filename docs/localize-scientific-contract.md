@@ -168,6 +168,10 @@ calibrator separately from F1 threshold selection. Previously inspected HPA
 results cannot become a new unknown holdout. No new fitted weights, biological
 accuracy claim, or independent calibration result accompanies this code change.
 
+Multilabel evaluation requires at least one defined target label, including
+for cluster bootstrap intervals. Defined labels can have zero positives or
+unknown observations under the existing metric definitions.
+
 Pipeline evaluation reports `score_coverage`, scored/unscored row counts and
 `accepted_only` decision metrics. Overall decision metrics account for every row;
 probability metrics use only available scores. Exported NPZ files include

@@ -36,6 +36,8 @@ def test_localization_io_changes_keep_platform_coverage():
     for path in (
         "cdskit/localize_models.py",
         "cdskit/localize_pipeline.py",
+        "cdskit/localize_pipeline_stages.py",
+        "cdskit/localize_pickle.py",
         "cdskit/localize_model.py",
         "cdskit/targetp_oof_cache.py",
     ):

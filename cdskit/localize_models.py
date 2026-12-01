@@ -4,7 +4,6 @@ Helpers for resolving cdskit localize pretrained model aliases.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import tempfile
 import urllib.request
@@ -13,7 +12,8 @@ from typing import Any, TypeAlias
 
 from filelock import FileLock
 
-from cdskit.localize_runtime import DEFAULT_LOCALIZE_MODEL
+from cdskit.provenance import file_digest as _file_sha256
+from cdskit.localize_runtime import DEFAULT_LOCALIZE_MODEL, offline_requested
 
 
 ModelSpec: TypeAlias = dict[str, Any]
@@ -80,10 +80,6 @@ PRETRAINED_LOCALIZE_MODELS: dict[str, ModelSpec] = {
 MAX_MODEL_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
 
 
-def _truthy(value: Any) -> bool:
-    return str(value or "").strip().lower() in {"1", "true", "t", "yes", "y", "on"}
-
-
 def _alias_map() -> dict[str, ModelSpec]:
     out: dict[str, ModelSpec] = {}
     for key, spec in PRETRAINED_LOCALIZE_MODELS.items():
@@ -126,14 +122,6 @@ def _cache_path_for_spec(spec: ModelSpec) -> Path:
         / str(spec.get("version", "")).strip()
         / str(spec.get("filename", "")).strip()
     )
-
-
-def _file_sha256(path: str | os.PathLike[str]) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as inp:
-        for chunk in iter(lambda: inp.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _verify_checksum(path: str | os.PathLike[str], spec: ModelSpec) -> None:
@@ -210,9 +198,7 @@ def resolve_localize_model_path(model: Any, allow_download: bool = True) -> str:
     """
     Resolve a localize model argument to a local file path.
 
-    Existing paths are returned unchanged. Known aliases are resolved from the
-    cdskit model cache and downloaded only after the registry entry is marked
-    as published and has a checksum.
+    Known aliases select cache entries. Other names refer to local paths.
     """
 
     model_text = str(model or "").strip()
@@ -251,7 +237,7 @@ def resolve_localize_model_path(model: Any, allow_download: bool = True) -> str:
         _verify_checksum(cache_path, spec)
         return str(cache_path)
 
-    if not allow_download or _truthy(os.environ.get("CDSKIT_OFFLINE", "")):
+    if not allow_download or offline_requested():
         raise FileNotFoundError(
             'Pretrained localize model "{}" is not present in the cache at {} '
             "and model download is disabled.".format(

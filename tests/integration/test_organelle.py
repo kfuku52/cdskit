@@ -167,3 +167,37 @@ def test_concat_rejects_nonmonotone_backtrim_map(tmp_path):
     path.write_text(json.dumps(data))
     assert main(args) != 0
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    ("code", "codon", "aa"), [(27, "TGA", "W"), (28, "TAA", "Q"), (31, "TAG", "E")]
+)
+@pytest.mark.parametrize("strand", [1, -1])
+def test_dual_coding_genbank_termination_depends_on_three_prime_end(
+    code, codon, aa, strand
+):
+    from Bio.SeqFeature import AfterPosition, BeforePosition
+    from cdskit.genbank_cds import inspect_feature
+
+    sequence = Seq("ATG" + codon * 2)
+    record = SeqRecord(
+        sequence if strand == 1 else sequence.reverse_complement(), id="record"
+    )
+    for complete in (True, False):
+        start = BeforePosition(0) if strand == -1 and not complete else 0
+        end = AfterPosition(9) if strand == 1 and not complete else 9
+        feature = SeqFeature(
+            SimpleLocation(start, end, strand),
+            type="CDS",
+            qualifiers={
+                "gene": ["copy"],
+                "transl_table": [str(code)],
+                "translation": ["M" + aa * (1 if complete else 2)],
+            },
+        )
+        row, _, _, coding, reasons = inspect_feature(record, feature, 1, [])
+        assert (row["translation_check"], coding, reasons) == (
+            "match",
+            str(sequence),
+            [],
+        )
