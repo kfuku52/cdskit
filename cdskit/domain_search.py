@@ -246,6 +246,12 @@ def rpsblast_main(args):
     sequence_type = "dna" if args.seq_type == "dna" else "aa"
     raw = read_fasta(args.seqfile)
     sequences = alignment_sequences(raw, args.seq_type, args.codontable, args.aa_file)
+    if getattr(args, "ambiguous_aa_as_x", False):
+        if args.seq_type != "codon":
+            raise ValueError("--ambiguous_aa_as_x requires --seq_type codon.")
+        from cdskit.translate import collapse_ambiguous_aa
+
+        sequences = {k: collapse_ambiguous_aa(v) for k, v in sequences.items()}
     inputs = (args.seqfile, args.aa_file, args.db_prefix)
     with staged_outputs(
         inputs, {"table": args.outfile, "manifest": args.manifest}

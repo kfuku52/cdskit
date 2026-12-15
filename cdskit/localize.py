@@ -440,9 +440,31 @@ def localize_main(args):
         return _localize_main(args)
 
 
+def prepare_localize_records(records, seqtype, codontable):
+    from cdskit.mask import mask_sequence_string
+    from cdskit.pad import process_record_padding
+    from Bio.Seq import Seq
+
+    ungap = str.maketrans("", "", "-. \t")
+    for record in records:
+        seq = str(record.seq).translate(ungap)
+        if seqtype == "dna":
+            seq = seq.upper().replace("X", "N")
+            seq = process_record_padding(
+                record.id, seq, codontable, "N", include_report=False
+            )["new_seq"]
+            seq = mask_sequence_string(
+                seq, codontable, "NNN", True, True, preserve_terminal_stop=True
+            )
+        record.description = record.id
+        record.seq = Seq(seq)
+
+
 def _localize_main(args):
     records = read_seqs(seqfile=args.seqfile, seqformat=args.inseqformat)
     seqtype = str(getattr(args, "seqtype", "dna") or "dna").strip().lower()
+    if getattr(args, "prepare_input", False):
+        prepare_localize_records(records, seqtype, args.codontable)
     if seqtype == "protein":
         stop_if_not_protein(records=records, label="--seq_file")
     elif seqtype == "dna":

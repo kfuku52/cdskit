@@ -1,5 +1,6 @@
 """Policy-explicit alignment lengths and codon-position nucleotide frequencies."""
 
+from cdskit.sequence_io import open_text
 from pathlib import Path
 from collections import Counter
 import sys
@@ -33,7 +34,7 @@ def alignment_length_stats(file) -> dict[str, int]:
             maximum = seq_len
 
     try:
-        with file.open(encoding="utf-8") as f:
+        with open_text(file) as f:
             for line in f:
                 if line.startswith(">"):
                     if has_sequence:

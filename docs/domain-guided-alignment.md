@@ -14,13 +14,19 @@ cdskit align --seq_type codon --seq_file family.fna --codon_table 1 \
   --out_file family.codon.aln.fna.gz --threads 8
 ```
 
+For `codon` alignments, `--mask_codons` masks partial gaps, ambiguous
+translations and stops as NNN before removing whole gap triplets. Both
+standard and query-backbone strategies use the selected genetic code.
+
 ## Search for conserved domains
 
 `cdskit rpsblast` writes a headered BLAST TSV with one row per hit and an
 explicit no-hit row for each remaining sequence. Coordinates are amino acid
 positions for `aa` and `codon`. The `dna` mode uses `rpstblastn` with all six
 frames and reports nucleotide coordinates and `qframe`. `--rps_mt_mode queries`
-can improve throughput for batches with enough query sequences.
+can improve throughput for batches with enough query sequences. For codon
+input, `--ambiguous_aa_as_x` converts translated B, Z and J to X before
+search. An ambiguous codon with a unique amino acid retains that amino acid.
 
 ```bash
 cdskit rpsblast --seq_type codon --seq_file family.fna --threads 8 \

@@ -5,6 +5,8 @@ to restore a length divisible by three. When more than one placement is
 possible, it chooses the placement with the fewest internal stop codons under
 the selected genetic code.
 
+Use `--normalize_unknown` to replace X and x with N before choosing a frame.
+
 ## Example
 
 ### Command

@@ -22,7 +22,6 @@ COMMAND_PATHS = {
         "mask",
         "parsegb",
         "rmseq",
-        "translate",
         "plot",
     )
 }
@@ -73,7 +72,8 @@ COMMAND_PATHS.update(
         "pad": CommandPaths(outputs=("outfile", "report")),
         "longestorf": CommandPaths(outputs=("outfile", "report")),
         "longestcds": CommandPaths(outputs=("outfile", "report")),
-        "trim": CommandPaths(outputs=("outfile", "log")),
+        "trim": CommandPaths(outputs=("outfile", "log", "column_map", "excluded_rows")),
+        "translate": CommandPaths(inputs=("seqfile", "codon_table_tsv")),
         "trimcodon": CommandPaths(outputs=("outfile", "report")),
         "maxalign": CommandPaths(outputs=("outfile", "report")),
         "localize": CommandPaths(inputs=("seqfile", "model"), outputs=("report",)),
@@ -99,8 +99,16 @@ def command_paths(args: Namespace) -> tuple[list[str], list[str]]:
     if args.command == "localize-learn" and getattr(args, "stage", "train") != "train":
         return ([args.config] if args.config else []), []
     if args.command == "trim" and getattr(args, "pair", None):
-        if args.seqfile != "-" or args.outfile != "-" or args.log:
-            raise ValueError("--pair cannot be combined with -s, -o or --log.")
+        if (
+            args.seqfile != "-"
+            or args.outfile != "-"
+            or args.log
+            or args.excluded_rows
+            or args.column_map
+        ):
+            raise ValueError(
+                "--pair cannot be combined with -s, -o or --log, --column_map or --excluded_rows."
+            )
         sources, destinations = zip(*args.pair, strict=True)
         if any(path in ("", "-") for path in (*sources, *destinations)):
             raise ValueError("--pair needs named input and output files.")

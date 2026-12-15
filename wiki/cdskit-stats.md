@@ -7,6 +7,8 @@ accepted only in alignment mode. `--out_file PATH` saves either output format
 atomically. `--threads` controls the existing sequence-mode parallel work;
 alignment summaries run serially.
 
+In alignment mode `--alignment_name` overrides the reported input basename.
+
 ## Examples
 
 ### Command

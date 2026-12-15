@@ -297,6 +297,11 @@ def process_padding_payloads_process_parallel(
 def pad_main(args):
     validate_codon_output_paths(args.seqfile, args.outfile, getattr(args, "report", ""))
     records = read_seqs(seqfile=args.seqfile, seqformat=args.inseqformat)
+    if getattr(args, "normalize_unknown", False):
+        for record in records:
+            replace_record_sequence(
+                record, str(record.seq).replace("X", "N").replace("x", "N")
+            )
     stop_if_not_dna(records=records, label="--seq_file")
     stop_if_invalid_codontable(args.codontable)
     threads = resolve_threads(getattr(args, "threads", 1))

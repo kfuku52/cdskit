@@ -217,6 +217,11 @@ p_align = subparsers.add_parser(
     parents=[p_version, p_infile, p_outfile, p_codon, p_threads, p_domain_input],
 )
 p_align.add_argument(
+    "--mask_codons",
+    action="store_true",
+    help="Mask ambiguous and stop codons before alignment and projection.",
+)
+p_align.add_argument(
     "--strategy", choices=("standard", "query_backbone"), default="standard"
 )
 p_align.add_argument(
@@ -263,6 +268,11 @@ p_rpsblast = subparsers.add_parser(
     "rpsblast",
     help="Annotate conserved domains with local RPS-BLAST",
     parents=[p_version, p_infile, p_codon, p_threads, p_domain_input],
+)
+p_rpsblast.add_argument(
+    "--ambiguous_aa_as_x",
+    action="store_true",
+    help="Translate B/Z/J as X for codon searches.",
 )
 p_rpsblast.add_argument(
     "-o",
@@ -1031,6 +1041,11 @@ p_localize.add_argument(
     type=str,
     help="Optional NCBI organism taxonomy ID. Currently only 9606 suppresses chloroplast in ten-label inference; other IDs apply no mask. Requires v2 output.",
 )
+p_localize.add_argument(
+    "--prepare_input",
+    action="store_true",
+    help="Ungap and normalize IDs, pad DNA and mask internal stops and ambiguous codons.",
+)
 p_localize.set_defaults(handler=command_localize)
 
 
@@ -1618,6 +1633,24 @@ p_trim = subparsers.add_parser(
     parents=[p_version, p_infile, p_outfile, p_codon, p_threads],
 )
 p_trim.add_argument(
+    "--min_codon_count",
+    type=int,
+    help="Apply hammer occupancy and gap-only relaxation after gap trimming.",
+)
+p_trim.add_argument(
+    "--drop_empty_rows",
+    action="store_true",
+    help="Remove unusable protein rows or all NX-? codon rows after trimming.",
+)
+p_trim.add_argument(
+    "--excluded_rows",
+    help="Write IDs and reasons for rows removed by --drop_empty_rows.",
+)
+p_trim.add_argument(
+    "--column_map",
+    help="Write original and final one-based positions for every input column.",
+)
+p_trim.add_argument(
     "--mode", choices=("gappy", "smart-gap", "automated1"), default="gappy"
 )
 p_trim.add_argument("--seq_type", choices=("aa", "codon"), required=True)
@@ -1778,6 +1811,11 @@ p_pad.add_argument(
     action=DeprecatedStoreTrueAction,
     replacement="--drop_pseudo yes",
     help=argparse.SUPPRESS,
+)
+p_pad.add_argument(
+    "--normalize_unknown",
+    action="store_true",
+    help="Convert X and x to N before padding.",
 )
 p_pad.set_defaults(handler=command_pad)
 p_pad.add_argument(
@@ -2046,6 +2084,10 @@ p_stats.add_argument(
     default="-",
     help="Output path; default: stdout. Alignment mode writes TSV.",
 )
+p_stats.add_argument(
+    "--alignment_name",
+    help="Name recorded for alignment statistics (default: input basename).",
+)
 p_stats.set_defaults(handler=command_stats)
 
 
@@ -2202,6 +2244,21 @@ p_translate.add_argument(
     required=False,
     action="store",
     help="default=%(default)s: Whether to stop translation at the first in-frame stop codon.",
+)
+p_translate.add_argument(
+    "--codon_table_tsv",
+    help="Translate in species groups using a species/genetic_code TSV and literal ID prefixes.",
+)
+p_translate.add_argument(
+    "--species", help="Require one literal species prefix with --codon_table_tsv."
+)
+p_translate.add_argument(
+    "--ambiguous_aa_as_x", action="store_true", help="Translate B/Z/J as X."
+)
+p_translate.add_argument(
+    "--prepare_cds",
+    action="store_true",
+    help="Remove gaps, normalize unknown bases, and tail-pad incomplete codons.",
 )
 p_translate.set_defaults(handler=command_translate)
 p_translate.add_argument(

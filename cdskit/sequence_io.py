@@ -16,4 +16,13 @@ def open_text(path, mode="rt", errors="strict", *, newline=None, encoding="utf-8
         elif magic == b"BZh":
             suffix = ".bz2"
     opener = gzip.open if suffix == ".gz" else bz2.open if suffix == ".bz2" else open
+    if opener is gzip.open and mode.startswith("w"):
+        return gzip.open(
+            path,
+            mode,
+            compresslevel=1,
+            encoding=encoding,
+            errors=errors,
+            newline=newline,
+        )
     return opener(path, mode, encoding=encoding, errors=errors, newline=newline)

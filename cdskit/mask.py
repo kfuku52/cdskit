@@ -8,6 +8,7 @@ import Bio.Seq
 import Bio.SeqIO
 import sys
 
+from cdskit.sequence_io import open_text
 from cdskit.atomicio import atomic_output_path
 from cdskit.cliutil import parse_bool
 import numpy as np
@@ -256,7 +257,7 @@ def mask_main(args):
     }:
         count = 0
         with atomic_output_path(args.outfile) as temporary:
-            with open(temporary, "w", encoding="utf-8") as handle:
+            with open_text(temporary, "wt") as handle:
                 for records in iter_seq_chunks(
                     args.seqfile, args.inseqformat, max_chunk_residues=8_000_000
                 ):

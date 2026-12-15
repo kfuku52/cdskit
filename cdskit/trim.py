@@ -182,55 +182,127 @@ def _auto_mask(rows, args, threads):
     return b"".join(bytes([k]) * 3 for k in _automated(amino, threads))
 
 
-def _write_alignment(handle, headers, data, mask, auto):
-    width = sum(mask)
-    if not width:
-        raise ValueError("Trimming removed every column")
-    result = _trim.project(data, mask)
+def _write_alignment(handle, headers, result, width, args, audit):
+    import re
+
+    usable = re.compile(b"[ACDEFGHIKLMNPQRSTVWYBZJ]", re.IGNORECASE)
+    written = 0
+    if audit:
+        audit.write("gene_id\treason\n")
     for i, header in enumerate(headers):
         seq = result[i * width : (i + 1) * width]
-        if auto and not seq.strip(b"-"):
+        if args.mode == "automated1" and not seq.strip(b"-"):
             continue
+        if args.drop_empty_rows:
+            empty = (
+                not seq.strip(b"NX-?nx")
+                if args.seq_type == "codon"
+                else not usable.search(seq)
+            )
+            if empty:
+                if audit:
+                    audit.write(
+                        header.split()[0] + "\tno_usable_residues_after_trimming\n"
+                    )
+                continue
         handle.write(f">{header}\n{seq.decode('ascii')}\n")
+        written += 1
+    if args.drop_empty_rows and not written:
+        raise ValueError("Trimming removed every sequence")
 
 
-def _trim_file(args, source, destination, log_file, threads):
-    auto = args.mode == "automated1"
+def _write_map(path, mask):
+    with open_text(path, "wt") as out:
+        out.write("original_position\tfinal_position\n")
+        final = 0
+        for i, keep in enumerate(mask, 1):
+            final += keep
+            out.write(f"{i}\t{final if keep else ''}\n")
+
+
+def _trim_file(args, source, destination, outputs, threads):
     headers, rows = _read(source)
     width = len(rows[0])
     if args.seq_type == "codon" and width % 3:
         raise ValueError("Codon alignment width must be divisible by three")
-    data = b"".join(rows)
-    if auto:
+    if args.mode == "automated1":
         mask, log = _auto_mask(rows, args, threads), ""
+        data = b"".join(rows)
     else:
-        mask, log = _gap_mask(data, width, len(rows), args, threads)
-    if log_file:
-        with open_text(log_file, "wt") as handle:
+        data = b"".join(rows)
+        del rows
+        mask, log = _gap_mask(data, width, len(headers), args, threads)
+    if not any(mask):
+        raise ValueError("Trimming removed every column")
+    projected = _trim.project(data, mask)
+    del data
+    if args.min_codon_count is not None:
+        from cdskit.hammer import select_trimmed_codons
+
+        selected = select_trimmed_codons(
+            projected, sum(mask), len(headers), args.codontable, args.min_codon_count
+        )
+        if not any(selected):
+            raise ValueError("Trimming removed every column")
+        if not all(selected):
+            projected = _trim.project(projected, selected)
+            it = iter(selected)
+            mask = bytes(next(it) if k else 0 for k in mask)
+    if args.log:
+        with open_text(outputs[args.log], "wt") as handle:
             handle.write(log)
+    if args.column_map:
+        _write_map(outputs[args.column_map], mask)
     with (
-        nullcontext(sys.stdout) if destination == "-" else open_text(destination, "wt")
-    ) as output:
-        _write_alignment(output, headers, data, mask, auto)
+        (
+            open_text(outputs[args.excluded_rows], "wt")
+            if args.excluded_rows
+            else nullcontext(None)
+        ) as audit,
+        (
+            nullcontext(sys.stdout)
+            if destination == "-"
+            else open_text(destination, "wt")
+        ) as output,
+    ):
+        _write_alignment(output, headers, projected, sum(mask), args, audit)
 
 
-def trim_main(args):
+def _validate_trim_options(args):
     if args.inseqformat != "fasta" or args.outseqformat != "fasta":
         raise ValueError("trim requires FASTA input and output")
     if not 0 <= args.gaps <= 1:
         raise ValueError("--gaps must be in [0, 1]")
-    auto = args.mode == "automated1"
-    if args.log and (auto or args.log == "-"):
+    if args.log and (args.mode == "automated1" or args.log == "-"):
         raise ValueError("--log needs a file and gappy or smart-gap mode")
+    if args.excluded_rows and not args.drop_empty_rows:
+        raise ValueError("--excluded_rows requires --drop_empty_rows.")
+    if "-" in (args.column_map, args.excluded_rows):
+        raise ValueError("Trim reports require named files.")
+    if args.min_codon_count is not None:
+        if (
+            args.seq_type != "codon"
+            or args.min_codon_count < 1
+            or args.mode == "automated1"
+        ):
+            raise ValueError(
+                "--min_codon_count requires a positive count and codon gap trimming."
+            )
+
+
+def trim_main(args):
+    _validate_trim_options(args)
     threads = resolve_threads(args.threads)
     if args.pair:
         with atomic_output_paths(dst for _, dst in args.pair) as staged:
             for (src, _), dst in zip(args.pair, staged, strict=True):
-                _trim_file(args, src, dst, None, threads)
+                _trim_file(args, src, dst, {}, threads)
         return
-    paths = [p for p in (args.outfile, args.log) if p and p != "-"]
+    paths = [
+        p
+        for p in (args.outfile, args.log, args.column_map, args.excluded_rows)
+        if p and p != "-"
+    ]
     with atomic_output_paths(paths) as staged:
-        destination = "-" if args.outfile == "-" else staged[0]
-        _trim_file(
-            args, args.seqfile, destination, staged[-1] if args.log else None, threads
-        )
+        outputs = dict(zip(paths, staged, strict=True))
+        _trim_file(args, args.seqfile, outputs.get(args.outfile, "-"), outputs, threads)

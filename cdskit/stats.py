@@ -300,7 +300,11 @@ def stats_main(args):
     if mode == "alignment":
         resolve_threads(getattr(args, "threads", 1))
         records = read_seqs(seqfile=args.seqfile, seqformat=args.inseqformat)
-        row = summarize_alignment(records, seq_type, Path(args.seqfile).name)
+        row = summarize_alignment(
+            records,
+            seq_type,
+            getattr(args, "alignment_name", None) or Path(args.seqfile).name,
+        )
         write_tsv(outfile, [row], [*SUMMARY_COLUMNS, *ALPHABETS[seq_type]])
     elif mode == "sequence":
         if seq_type != "dna":

@@ -16,6 +16,10 @@ are not adopted as the default; alternative losses, attention heads, and macro-A
 epoch selection remain opt-in training options. See the
 [model card](https://github.com/kfuku52/cdskit/wiki/cdskit-localize-esm2-localization-v1) for evaluation and offline use.
 
+`--prepare_input` keeps the first header token and removes gaps. For DNA it
+also replaces X with N, pads using the minimum-stop rule and masks ambiguous
+codons and internal stops while preserving a terminal stop for translation.
+
 ## Choose a model
 
 | Model | Prediction task | Runtime |

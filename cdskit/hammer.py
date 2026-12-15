@@ -88,6 +88,27 @@ def build_non_missing_site(records, codontable, threads):
     return occupied
 
 
+def relaxed_nail(occupied, requested, gaps):
+    thresholds = np.array([occupied.max(where=~row, initial=0) for row in gaps])
+    return max(1, min(requested, int(thresholds.min(initial=requested)))), thresholds
+
+
+def select_trimmed_codons(data, width, count, codontable, nail):
+    """Return hammer's selection on an already projected byte alignment."""
+    requested = resolve_nail_value(str(nail), count)
+    occupied = np.zeros(width // 3, dtype=int)
+    stride = max(1, _ALIGNMENT_BLOCK_NUCLEOTIDES // width) * width
+    for start in range(0, len(data), stride):
+        aa = translate_sequence_codes(
+            data[start : start + stride].decode("ascii"), codontable
+        )
+        occupied += _AA_NON_MISSING[aa.reshape(-1, width // 3)].sum(axis=0)
+    bases = np.frombuffer(data.translate(_GAP_TRANSLATION), dtype=bool)
+    gaps = (bases[::3] & bases[1::3] & bases[2::3]).reshape(count, -1)
+    threshold, _ = relaxed_nail(occupied, requested, gaps)
+    return np.repeat(occupied >= threshold, 3).tobytes()
+
+
 def select_codon_site_indices(
     non_missing_site,
     nail_value,
@@ -104,11 +125,10 @@ def select_codon_site_indices(
     # Each row first becomes usable at the highest occupancy of a column
     # containing a non-gap-like codon in that row. Reuse these thresholds
     # and the column counts while reproducing the relaxation diagnostics.
-    row_thresholds = np.array(
-        [non_missing_site.max(where=~row, initial=0) for row in codon_gap_like_matrix]
+    final_nail, row_thresholds = relaxed_nail(
+        non_missing_site, nail_value, codon_gap_like_matrix
     )
     below_nail = np.bincount(non_missing_site, minlength=nail_value).cumsum()
-    final_nail = max(1, min(nail_value, int(row_thresholds.min(initial=nail_value))))
     for current_nail in range(nail_value, final_nail - 1, -1):
         removed = max_len - non_missing_site.size + below_nail[current_nail - 1]
         _report_removed_sites(removed, max_len)

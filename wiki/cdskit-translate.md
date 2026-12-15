@@ -2,6 +2,14 @@
 
 `cdskit translate` converts CDS nucleotide sequences to amino-acid sequences.
 
+For FASTA, `--prepare_cds` removes gaps, changes X to N and pads the 3′ end
+with N to preserve the reading frame. `--codon_table_tsv FILE` reads a TSV
+with `species` and `genetic_code` fields. The longest literal species prefix
+followed by `_`, `-` or `.` determines each code. Species groups are written
+in lexical order, preserving input order within each group. `--species NAME`
+restricts matching to one declared species. Unmatched IDs fail the run.
+`--ambiguous_aa_as_x` maps B, Z and J to X after translation.
+
 ## Example
 
 ```bash

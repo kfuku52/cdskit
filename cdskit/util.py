@@ -18,6 +18,7 @@ import Bio.SeqIO
 from Bio.SeqFeature import Location, SeqFeature, SimpleLocation
 from Bio.SeqRecord import SeqRecord
 
+from cdskit.sequence_io import open_text
 from cdskit.cliutil import resolve_threads as resolve_cli_threads
 from cdskit.atomicio import (
     atomic_output_path as atomic_output_path,
@@ -234,6 +235,29 @@ def should_use_process_pool(
     return sum(len(record) for record in records) >= min_total_residues
 
 
+def _compressed(path: Any) -> bool:
+    return isinstance(path, (str, os.PathLike)) and str(path).lower().endswith(
+        (".gz", ".bz2")
+    )
+
+
+def _seq_iterator(source: Any, seqformat: str) -> Iterator[SeqRecord]:
+    if _compressed(source):
+        with open_text(source) as stream:
+            yield from Bio.SeqIO.parse(stream, seqformat)
+    else:
+        yield from Bio.SeqIO.parse(source, seqformat)
+
+
+def _write_named(records: Iterable[SeqRecord], path: str, seqformat: str) -> None:
+    with atomic_output_path(path) as tmp:
+        if _compressed(path):
+            with open_text(tmp, "wt") as stream:
+                Bio.SeqIO.write(records, stream, seqformat)
+        else:
+            Bio.SeqIO.write(records, tmp, seqformat)
+
+
 def read_seqs(seqfile: Any, seqformat: str) -> list[SeqRecord]:
     parsed = sys.stdin if seqfile == "-" else seqfile
     max_records = int(
@@ -250,8 +274,8 @@ def read_seqs(seqfile: Any, seqformat: str) -> list[SeqRecord]:
     )
     records: list[SeqRecord] = []
     residues = 0
-    for record in Bio.SeqIO.parse(parsed, seqformat):
-        if len(record.id) > max_id_length:
+    for record in _seq_iterator(parsed, seqformat):
+        if len(record.id or "") > max_id_length:
             raise ValueError(
                 "Sequence identifier exceeds {} characters. Set "
                 "CDSKIT_MAX_SEQUENCE_ID_LENGTH to change the safety limit.".format(
@@ -297,8 +321,8 @@ def iter_seq_chunks(
     chunk_residues = 0
     total_records = 0
     total_residues = 0
-    for record in Bio.SeqIO.parse(parsed, seqformat):
-        if len(record.id) > max_id_length:
+    for record in _seq_iterator(parsed, seqformat):
+        if len(record.id or "") > max_id_length:
             raise ValueError(
                 "Sequence identifier exceeds {} characters. Set "
                 "CDSKIT_MAX_SEQUENCE_ID_LENGTH to change the safety limit.".format(
@@ -366,8 +390,7 @@ def write_seqs(
     if outfile == "-":
         Bio.SeqIO.write(records, sys.stdout, outseqformat)
     else:
-        with atomic_output_path(outfile) as temporary:
-            Bio.SeqIO.write(records, temporary, outseqformat)
+        _write_named(records, outfile, outseqformat)
 
 
 def write_transformed_seqs(
@@ -382,8 +405,7 @@ def write_transformed_seqs(
         write_seqs(list(projected), outfile, outseqformat)
         return
     sys.stderr.write(f"Number of output sequences: {len(records):,}\n")
-    with atomic_output_path(outfile) as temporary:
-        Bio.SeqIO.write(projected, temporary, outseqformat)
+    _write_named(projected, outfile, outseqformat)
 
 
 def stop_if_not_multiple_of_three(records: Sequence[SeqRecord]) -> None:

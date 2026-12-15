@@ -468,7 +468,23 @@ def _validate_options(args):
 def align_main(args):
     _validate_options(args)
     threads = resolve_threads(args.threads)
-    raw = read_fasta(args.seqfile)
+    mask_codons = getattr(args, "mask_codons", False)
+    raw = read_fasta(args.seqfile, aligned=mask_codons)
+    if mask_codons:
+        if args.seq_type != "codon":
+            raise ValueError("--mask_codons requires --seq_type codon.")
+        from cdskit.mask import mask_sequence_string
+        from cdskit.alignment_io import GAPS
+
+        for gene, seq in raw.items():
+            if len(seq) % 3:
+                raise ValueError(f"CDS length must be a multiple of three: {gene}.")
+        raw = {
+            k: mask_sequence_string(v, args.codontable, "NNN", True, True).translate(
+                GAPS
+            )
+            for k, v in raw.items()
+        }
     target_type = "dna" if args.seq_type == "dna" else "aa"
     candidates = alignment_sequences(raw, args.seq_type, args.codontable, args.aa_file)
     raw_codons = raw if args.seq_type == "codon" else None

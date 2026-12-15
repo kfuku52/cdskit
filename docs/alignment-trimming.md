@@ -33,3 +33,17 @@ separate invocation for each family requiring a site log.
 Use a C++17 compiler for source installs. After editing the scoring
 kernel, rebuild the extension before importing it. The implementation uses
 CDSKIT and Biopython. No external trimmer is invoked.
+
+## Final alignment coordinates
+
+For gappy and smart-gap codon trimming, `--min_codon_count 4` applies the
+same occupancy and threshold relaxation as `hammer --nail 4` after the gap
+mask. Set `--codon_table` for translation. `--drop_empty_rows` then removes
+fully missing sequences. In protein mode this keeps sequences with at least
+one standard amino acid or B, Z or J. `--excluded_rows FILE` records each
+dropped ID and reason. Removing all columns or all requested rows fails.
+
+`--column_map FILE` writes a TSV with `original_position` and `final_position`.
+Both are one-based, measured in bases for codon input. The final position is
+blank for removed columns. The existing `--log` describes only the gap filter.
+Named reports require single-alignment mode.

@@ -4,6 +4,7 @@ import numpy as np
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
+from cdskit.sequence_io import open_text
 from cdskit.atomicio import atomic_output_path
 from cdskit.codonarray import codon_states
 from cdskit.codonutil import (
@@ -293,8 +294,84 @@ def translate_records(records, codontable, to_stop, threads, complete_cds=False)
     ]
 
 
+_EXTENDED_AA = str.maketrans("BZJ", "XXX")
+
+
+def collapse_ambiguous_aa(sequence: str) -> str:
+    return sequence.translate(_EXTENDED_AA)
+
+
+def _species_tables(path):
+    import csv
+
+    tables = {}
+    with open_text(path, encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream, delimiter="\t")
+        if not {"species", "genetic_code"}.issubset(reader.fieldnames or ()):
+            raise ValueError("Expected species and genetic_code in --codon_table_tsv.")
+        for row in reader:
+            prefix = (row["species"] or "").strip()
+            if not prefix or prefix in tables:
+                raise ValueError(
+                    f"Empty or duplicate species in --codon_table_tsv: {prefix!r}"
+                )
+            code = int(row["genetic_code"] or "")
+            stop_if_invalid_codontable(code)
+            tables[prefix] = code
+    return tables
+
+
+def _species_group(identifier, tables):
+    # Match the longest literal prefix at a delimiter, including versioned names.
+    for end in range(len(identifier) - 1, 0, -1):
+        if identifier[end] in "_.-" and identifier[:end] in tables:
+            return identifier[:end]
+    raise ValueError(f"No matching species prefix for {identifier}.")
+
+
+def _prepared_translation(args):
+    from cdskit.alignment_io import read_fasta, validate_alphabet
+    from contextlib import nullcontext
+    import sys
+
+    if args.inseqformat != "fasta" or args.outseqformat != "fasta":
+        raise ValueError("Prepared translation requires FASTA input and output.")
+    raw = read_fasta(args.seqfile, aligned=not args.prepare_cds)
+    grouped: dict[str, list[tuple[str, str]]] = {}
+    tables = _species_tables(args.codon_table_tsv) if args.codon_table_tsv else {}
+    if args.species:
+        if args.species not in tables:
+            raise ValueError("Expected a declared --species in --codon_table_tsv.")
+        tables = {args.species: tables[args.species]}
+    for gene, seq in raw.items():
+        key = _species_group(gene, tables) if args.codon_table_tsv else ""
+        if args.prepare_cds:
+            seq = seq.replace("X", "N")
+            seq += "N" * (-len(seq) % 3)
+            validate_alphabet({gene: seq}, "codon")
+        grouped.setdefault(key, []).append((gene, seq))
+    with (
+        atomic_output_path(args.outfile) if args.outfile != "-" else nullcontext("-")
+    ) as path:
+        with open_text(path, "wt") if path != "-" else nullcontext(sys.stdout) as out:
+            for species in sorted(grouped):
+                code = tables.get(species, args.codontable)
+                for gene, seq in grouped[species]:
+                    aa = translate_sequence_string(
+                        seq, code, args.to_stop, args.complete_cds
+                    )
+                    if args.ambiguous_aa_as_x:
+                        aa = collapse_ambiguous_aa(aa)
+                    out.write(f">{gene}\n{aa}\n")
+
+
 def translate_main(args):
     stop_if_invalid_codontable(args.codontable)
+    if any(
+        getattr(args, key, None)
+        for key in ("species", "codon_table_tsv", "prepare_cds", "ambiguous_aa_as_x")
+    ):
+        return _prepared_translation(args)
     threads = resolve_threads(getattr(args, "threads", 1))
     if args.outfile != "-" and str(args.outseqformat).lower() in {
         "fasta",
@@ -303,7 +380,7 @@ def translate_main(args):
     }:
         output_count = 0
         with atomic_output_path(args.outfile) as temporary:
-            with open(temporary, "w", encoding="utf-8") as output_handle:
+            with open_text(temporary, "wt") as output_handle:
                 for records in iter_seq_chunks(
                     seqfile=args.seqfile,
                     seqformat=args.inseqformat,

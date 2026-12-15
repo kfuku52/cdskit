@@ -123,7 +123,8 @@ def atomic_output_path(path: Pathish) -> Iterator[str]:
     destination.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary_name = tempfile.mkstemp(
         prefix=f".{destination.name}.",
-        suffix=".tmp",
+        suffix=".tmp"
+        + (destination.suffix if destination.suffix.lower() in (".gz", ".bz2") else ""),
         dir=str(destination.parent),
     )
     os.close(fd)
