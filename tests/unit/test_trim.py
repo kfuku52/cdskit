@@ -138,3 +138,56 @@ def test_invalid_or_empty_trim_keeps_both_outputs(tmp_path, content):
         == 1
     )
     assert log.read_text() == "old log" and dst.read_text() == "old output"
+
+
+@pytest.mark.parametrize(
+    ("kind", "missing", "usable"), [("codon", "RYV", "GCA"), ("aa", "BJZ", "OUW")]
+)
+def test_ambiguity_counts_for_site_log(tmp_path, kind, missing, usable):
+    src, dst, log = tmp_path / "in", tmp_path / "out", tmp_path / "mask"
+    src.write_text(f">a\n{missing}AAA\n>b\n{usable}AAA\n")
+    assert (
+        main(
+            [
+                "trim",
+                "--seq_type",
+                kind,
+                "-s",
+                str(src),
+                "-o",
+                str(dst),
+                "--gaps",
+                "0.5",
+                "--log",
+                str(log),
+            ]
+        )
+        == 0
+    )
+    assert dst.read_text() == ">a\nAAA\n>b\nAAA\n"
+    assert log.read_text().splitlines()[0] == "1 trim other 0.5"
+
+
+def test_batch_is_transactional_and_checks_cross_pair_aliases(tmp_path):
+    first, second = tmp_path / "1.fa", tmp_path / "2.fa"
+    a, b = tmp_path / "1.out", tmp_path / "2.out"
+    first.write_text(">A\nM-EK\n>B\nMKEK\n")
+    second.write_text(">broken\n")
+    a.write_text("original")
+    cli = [
+        "trim",
+        "--mode",
+        "automated1",
+        "--seq_type",
+        "aa",
+        "--pair",
+        str(first),
+        str(a),
+        "--pair",
+        str(second),
+    ]
+    assert main([*cli, str(b)]) == 1 and a.read_text() == "original" and not b.exists()
+    second.write_text(first.read_text())
+    assert main([*cli, str(first)]) == 1
+    assert main([*cli, str(b)]) == 0
+    assert a.read_text() == b.read_text() == ">A\nMEK\n>B\nMEK\n"

@@ -5,6 +5,7 @@ import sys
 from array import array
 from collections import Counter
 from contextlib import nullcontext
+from functools import lru_cache
 from itertools import accumulate, pairwise
 from struct import Struct
 
@@ -63,7 +64,9 @@ def _classification(states, repeated):
 
 def _gap_mask(data, width, n, args, threads):
     codon = args.seq_type == "codon"
-    profile = _trim.profile(data.upper(), width, "-?*XN" if codon else "-?*X", threads)
+    profile = _trim.profile(
+        data.upper(), width, "-?*XNRYSWKMBDHV" if codon else "-?*XBZJ", threads
+    )
     # Match four-decimal nearest-even rounding before comparing with the cutoff.
     fractions = [round(g / n * 10000) / 10000 for g, _, _ in profile]
     limit = _smart_threshold(fractions) if args.mode == "smart-gap" else args.gaps
@@ -101,6 +104,7 @@ def _gap_cutoff(gaps, n):
     return x[1 + ratios.index(max(ratios))] if ratios else x[0]
 
 
+@lru_cache(maxsize=1)
 def _distances():
     from Bio.Align import substitution_matrices
 
@@ -190,6 +194,26 @@ def _write_alignment(handle, headers, data, mask, auto):
         handle.write(f">{header}\n{seq.decode('ascii')}\n")
 
 
+def _trim_file(args, source, destination, log_file, threads):
+    auto = args.mode == "automated1"
+    headers, rows = _read(source)
+    width = len(rows[0])
+    if args.seq_type == "codon" and width % 3:
+        raise ValueError("Codon alignment width must be divisible by three")
+    data = b"".join(rows)
+    if auto:
+        mask, log = _auto_mask(rows, args, threads), ""
+    else:
+        mask, log = _gap_mask(data, width, len(rows), args, threads)
+    if log_file:
+        with open_text(log_file, "wt") as handle:
+            handle.write(log)
+    with (
+        nullcontext(sys.stdout) if destination == "-" else open_text(destination, "wt")
+    ) as output:
+        _write_alignment(output, headers, data, mask, auto)
+
+
 def trim_main(args):
     if args.inseqformat != "fasta" or args.outseqformat != "fasta":
         raise ValueError("trim requires FASTA input and output")
@@ -199,23 +223,14 @@ def trim_main(args):
     if args.log and (auto or args.log == "-"):
         raise ValueError("--log needs a file and gappy or smart-gap mode")
     threads = resolve_threads(args.threads)
-    headers, rows = _read(args.seqfile)
-    width = len(rows[0])
-    if args.seq_type == "codon" and width % 3:
-        raise ValueError("Codon alignment width must be divisible by three")
-    data = b"".join(rows)
-    if auto:
-        mask, log = _auto_mask(rows, args, threads), ""
-    else:
-        mask, log = _gap_mask(data, width, len(rows), args, threads)
+    if args.pair:
+        with atomic_output_paths(dst for _, dst in args.pair) as staged:
+            for (src, _), dst in zip(args.pair, staged, strict=True):
+                _trim_file(args, src, dst, None, threads)
+        return
     paths = [p for p in (args.outfile, args.log) if p and p != "-"]
     with atomic_output_paths(paths) as staged:
-        if args.log:
-            with open_text(staged[-1], "wt") as handle:
-                handle.write(log)
-        with (
-            nullcontext(sys.stdout)
-            if args.outfile == "-"
-            else open_text(staged[0], "wt")
-        ) as output:
-            _write_alignment(output, headers, data, mask, auto)
+        destination = "-" if args.outfile == "-" else staged[0]
+        _trim_file(
+            args, args.seqfile, destination, staged[-1] if args.log else None, threads
+        )

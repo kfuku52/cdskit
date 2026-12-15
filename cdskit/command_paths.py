@@ -98,6 +98,13 @@ def command_paths(args: Namespace) -> tuple[list[str], list[str]]:
 
     if args.command == "localize-learn" and getattr(args, "stage", "train") != "train":
         return ([args.config] if args.config else []), []
+    if args.command == "trim" and getattr(args, "pair", None):
+        if args.seqfile != "-" or args.outfile != "-" or args.log:
+            raise ValueError("--pair cannot be combined with -s, -o or --log.")
+        sources, destinations = zip(*args.pair, strict=True)
+        if any(path in ("", "-") for path in (*sources, *destinations)):
+            raise ValueError("--pair needs named input and output files.")
+        return list(sources), list(destinations)
     spec = COMMAND_PATHS[args.command]
     inputs = [getattr(args, name, None) for name in spec.inputs]
     if args.command == "localize" and args.model:

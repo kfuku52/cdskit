@@ -9,7 +9,7 @@ cdskit trim --seq_type aa -s proteins.fa --mode automated1 --threads 4 -o retain
 ```
 
 - `gappy` removes sites at or above the missing fraction (default 0.90).
-  Missing characters are `- ? * X` and, for codons, `N`, ignoring case.
+  Missing characters are `- ? * X` and ambiguous IUPAC states (including B/Z/J for proteins and N/R/Y for nucleotides), ignoring case.
   Fractions are rounded to four decimals. `smart-gap` estimates the threshold
   from changes in the cumulative distribution of the gappiest half of
   distinct fractions. Removing one nucleotide removes its entire codon.
@@ -24,6 +24,11 @@ cdskit trim --seq_type aa -s proteins.fa --mode automated1 --threads 4 -o retain
 - The supported scope is aligned proteins and in-frame CDS. Use
   `trimcodon` for a clean-codon fraction. Empty alignments, duplicate IDs,
   mismatched widths and all-column removal fail before publishing results.
+
+For many small alignments, repeat `--pair INPUT OUTPUT` on one command
+instead of `-s` and `-o`. Each pair is processed separately in order. The
+batch publishes all files together after every alignment passes. Use a
+separate invocation for each family requiring a site log.
 
 Use a C++17 compiler for source installs. After editing the scoring
 kernel, rebuild the extension before importing it. The implementation uses

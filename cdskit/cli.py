@@ -1630,6 +1630,13 @@ p_trim.add_argument(
 p_trim.add_argument(
     "--log", metavar="PATH", help="Write site decisions for gappy or smart-gap."
 )
+p_trim.add_argument(
+    "--pair",
+    action="append",
+    nargs=2,
+    metavar=("INPUT", "OUTPUT"),
+    help="Process several files together. Repeat once per alignment instead of -s and -o.",
+)
 p_trim.set_defaults(
     handler=lazy_command(
         command="trim", module_name="cdskit.trim", function_name="trim_main"
