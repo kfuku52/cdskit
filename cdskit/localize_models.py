@@ -205,7 +205,10 @@ def resolve_localize_model_path(model: Any, allow_download: bool = True) -> str:
     if model_text.lower() == "latest":
         from cdskit.latest_model import resolve
 
-        return str(resolve(localize_model_cache_dir(), allow_download))
+        namespace = os.environ.get("CDSKIT_LATEST_MODEL_NAMESPACE", "latest")
+        return str(
+            resolve(localize_model_cache_dir(), allow_download, namespace=namespace)
+        )
 
     if model_text == "":
         raise ValueError("--model is required.")

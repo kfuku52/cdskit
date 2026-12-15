@@ -220,3 +220,26 @@ def test_download_error_removes_partial_file(temp_dir, monkeypatch):
         resolve_localize_model_path("downloadable")
 
     assert list(temp_dir.rglob("*.tmp")) == []
+
+
+def test_latest_namespace_reuses_verified_offline_selection(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("CDSKIT_MODEL_DIR", str(tmp_path))
+    monkeypatch.setenv("CDSKIT_LATEST_MODEL_NAMESPACE", "project-latest")
+    cache = tmp_path / "project-latest"
+    cache.mkdir()
+    path = cache / "frozen.pt"
+    path.write_bytes(b"fixture")
+    (cache / "selection.json").write_text(
+        json.dumps(
+            {
+                "filename": path.name,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            }
+        )
+    )
+    assert resolve_localize_model_path("latest", False) == str(path.resolve())
+    monkeypatch.setenv("CDSKIT_LATEST_MODEL_NAMESPACE", "../other")
+    with pytest.raises(ValueError, match="namespace"):
+        resolve_localize_model_path("latest", False)

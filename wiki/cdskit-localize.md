@@ -197,6 +197,11 @@ Artifacts live below `localize/MODEL_NAME/v1/FILENAME` within that root. These
 paths follow the same rule on macOS and Windows, not the OS-specific native
 cache directory.
 
+For `--model latest`, the selected checkpoint and `selection.json` are stored
+in the `latest` directory under the cache root. Set `CDSKIT_LATEST_MODEL_NAMESPACE`
+to a single directory name to reuse a project's existing selection. Each
+namespace has its own lock and verified checkpoint.
+
 Concurrent jobs sharing this cache use a per-model file lock. One process
 downloads and verifies the model; waiting processes recheck and reuse the
 completed file. Downloads are published by atomic replacement only after the

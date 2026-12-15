@@ -258,7 +258,10 @@ def test_latest_alias_uses_the_same_normalization_as_named_models(
 ):
     from cdskit import latest_model, localize_models
 
-    def resolve(cache_dir, allow_download):
+    monkeypatch.delenv("CDSKIT_LATEST_MODEL_NAMESPACE", raising=False)
+
+    def resolve(cache_dir, allow_download, *, namespace):
+        assert namespace == "latest"
         assert cache_dir == tmp_path
         assert allow_download is False
         return tmp_path / "selected.pt"
