@@ -6,6 +6,11 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.7 — 2026-12-15
+
+- Update the tested filelock dependency from 4.2.4 to 4.6.0 to address the
+  findings in the dependency audits.
+
 ## 0.38.6 — 2026-12-02
 
 - Verify conserved-domain databases by component SHA-256 when extending a
