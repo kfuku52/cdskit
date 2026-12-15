@@ -6,6 +6,12 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.10 — 2026-12-16
+
+- Let `localize --model latest` reuse an existing project selection through
+  `CDSKIT_LATEST_MODEL_NAMESPACE`. Keep the default cache directory and
+  checksum verification unchanged.
+
 ## 0.38.9 — 2026-12-15
 
 - Fix the Windows MSVC build of the trimming kernel by keeping the column
