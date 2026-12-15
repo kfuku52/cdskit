@@ -73,6 +73,7 @@ COMMAND_PATHS.update(
         "pad": CommandPaths(outputs=("outfile", "report")),
         "longestorf": CommandPaths(outputs=("outfile", "report")),
         "longestcds": CommandPaths(outputs=("outfile", "report")),
+        "trim": CommandPaths(outputs=("outfile", "log")),
         "trimcodon": CommandPaths(outputs=("outfile", "report")),
         "maxalign": CommandPaths(outputs=("outfile", "report")),
         "localize": CommandPaths(inputs=("seqfile", "model"), outputs=("report",)),

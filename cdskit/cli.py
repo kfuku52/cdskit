@@ -1612,6 +1612,31 @@ p_mask.add_argument(
 p_mask.set_defaults(handler=command_mask)
 
 
+p_trim = subparsers.add_parser(
+    "trim",
+    help="Trim aligned protein or codon FASTA by gap fraction or automated conservation.",
+    parents=[p_version, p_infile, p_outfile, p_codon, p_threads],
+)
+p_trim.add_argument(
+    "--mode", choices=("gappy", "smart-gap", "automated1"), default="gappy"
+)
+p_trim.add_argument("--seq_type", choices=("aa", "codon"), required=True)
+p_trim.add_argument(
+    "--gaps",
+    type=finite_float,
+    default=0.90,
+    help="Remove sites at or above this missing fraction in gappy mode (default 0.90).",
+)
+p_trim.add_argument(
+    "--log", metavar="PATH", help="Write site decisions for gappy or smart-gap."
+)
+p_trim.set_defaults(
+    handler=lazy_command(
+        command="trim", module_name="cdskit.trim", function_name="trim_main"
+    )
+)
+
+
 command_trimcodon = lazy_command(
     command="trimcodon", module_name="cdskit.trimcodon", function_name="trimcodon_main"
 )

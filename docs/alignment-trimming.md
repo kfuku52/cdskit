@@ -1,0 +1,30 @@
+# Alignment trimming
+
+Use `cdskit trim` on a single aligned FASTA. Input and output can be gzip
+compressed. Use `-` for stdin or stdout and a file for the optional site log.
+
+```sh
+cdskit trim --seq_type codon -s family.fa.gz --mode gappy --gaps 0.90 --log sites.log -o retained.fa.gz
+cdskit trim --seq_type aa -s proteins.fa --mode automated1 --threads 4 -o retained.faa
+```
+
+- `gappy` removes sites at or above the missing fraction (default 0.90).
+  Missing characters are `- ? * X` and, for codons, `N`, ignoring case.
+  Fractions are rounded to four decimals. `smart-gap` estimates the threshold
+  from changes in the cumulative distribution of the gappiest half of
+  distinct fractions. Removing one nucleotide removes its entire codon.
+  The optional ClipKIT-style log gives one-based position, keep/trim,
+  site class and missing fraction, one line per original site.
+- `automated1` selects a gap-histogram cutoff or adds pair-weighted
+  BLOSUM62 conservation and contiguous block filtering, following the
+  protein workflow of trimAl 1.5.1. Codon mode scores translated residues
+  under `--codon_table` (default 1) and retains the original triplets.
+  All-gap output rows are excluded. The pair scan is quadratic in taxa.
+  Workers stream pair weights in bounded batches.
+- The supported scope is aligned proteins and in-frame CDS. Use
+  `trimcodon` for a clean-codon fraction. Empty alignments, duplicate IDs,
+  mismatched widths and all-column removal fail before publishing results.
+
+Use a C++17 compiler for source installs. After editing the scoring
+kernel, rebuild the extension before importing it. The implementation uses
+CDSKIT and Biopython. No external trimmer is invoked.

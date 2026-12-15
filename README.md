@@ -34,7 +34,7 @@ cdskit --help
 The explicit dependencies compensate for omissions in the Bioconda recipe;
 see [installation notes](wiki/Installation-and-dependencies.md).
 
-Install the latest source from GitHub into an activated Python environment:
+Source builds require a C++17 compiler for the native alignment scorer. Install the latest source from GitHub into an activated Python environment:
 
 ```bash
 python -m pip install --upgrade 'cdskit @ git+https://github.com/kfuku52/cdskit.git'
@@ -87,6 +87,7 @@ See [Wiki](https://github.com/kfuku52/cdskit/wiki) for detailed descriptions.
 - [`rpsblast`](docs/domain-guided-alignment.md#search-for-conserved-domains): Searching local conserved-domain profiles and saving reusable annotations
 - [`stats`](https://github.com/kfuku52/cdskit/wiki/cdskit-stats): Printing sequence statistics or AMAS-compatible alignment summaries with `--mode alignment`
 - [`translate`](https://github.com/kfuku52/cdskit/wiki/cdskit-translate): Translating CDS nucleotide sequences to amino acids
+- [`trim`](docs/alignment-trimming.md): Filter protein or codon FASTA with gappy, smart-gap or automated1
 - [`trimcodon`](https://github.com/kfuku52/cdskit/wiki/cdskit-trimcodon): Trimming aligned CDS codon columns by clean-codon fraction
 - [`validate`](https://github.com/kfuku52/cdskit/wiki/cdskit-validate): Validating aligned CDS quality and reporting issues
 

@@ -20,3 +20,6 @@
 /*/.DS_Store
 /cdskit.iml
 cdskit/.DS_Store
+
+/cdskit/_trim.*.so
+/cdskit/_trim.*.pyd

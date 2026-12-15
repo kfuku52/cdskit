@@ -122,7 +122,7 @@ include = ["cdskit*"]
 
 # CPU-only development/CI is separate from the normal GPU-capable ML extra.
 [tool.uv]
-cache-keys = [{file = "pyproject.toml"}, {file = "cdskit/__init__.py"}]
+cache-keys = [{file = "setup.py"}, {file = "cdskit/_trim.cpp"}, {file = "pyproject.toml"}, {file = "cdskit/__init__.py"}]
 conflicts = [
   [{extra = "ml"}, {extra = "ml-cpu"}],
   [{extra = "dev"}, {extra = "ml-cpu"}],
