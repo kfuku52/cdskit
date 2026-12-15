@@ -6,6 +6,15 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.8 — 2026-12-15
+
+- Add [`trim`](docs/alignment-trimming.md) for protein and codon alignments
+  with threaded scoring, batch processing, site logs and codon projection.
+- Prepare family alignments and codons directly in CDSKIT. Translate FASTA
+  with species-specific genetic codes and preserve coordinates across filtering.
+- Read and write compressed sequence files in family processing commands and
+  support explicit alignment names in statistics reports.
+
 ## 0.38.7 — 2026-12-15
 
 - Update the tested filelock dependency from 4.2.4 to 4.6.0 to address the
