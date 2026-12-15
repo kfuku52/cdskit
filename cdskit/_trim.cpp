@@ -50,10 +50,12 @@ struct Matrix {
         if (columns <= 0 || size == 0 || size % columns || workers < 1)
             throw std::invalid_argument("Invalid alignment dimensions or threads");
         rows = size / columns;
-        threads = std::min<size_t>(
-            {size_t(threads), rows, std::max(1u, std::thread::hardware_concurrency())});
+        const auto capacity = std::max(1u, std::thread::hardware_concurrency());
+        threads = static_cast<int>(std::min<size_t>({size_t(workers), rows, capacity}));
     }
 };
+
+constexpr size_t profile_tile = 128;
 
 struct Profile {
     size_t gaps = 0;
@@ -73,10 +75,9 @@ PyObject *profile(PyObject *, PyObject *args) {
             gap[Byte(*missing++)] = true;
         std::vector<Profile> stats(width);
         // Tiling bounds the working set of residue counters on wide alignments.
-        constexpr size_t tile = 128;
-        distribute((x.width + tile - 1) / tile, x.threads, [&](size_t block) {
-            Byte counts[tile][256]{};
-            size_t start = tile * block, stop = std::min(x.width, start + tile);
+        distribute((x.width + profile_tile - 1) / profile_tile, x.threads, [&](size_t block) {
+            Byte counts[profile_tile][256]{};
+            size_t start = profile_tile * block, stop = std::min(x.width, start + profile_tile);
             for (size_t offset = 0; offset < size_t(len); offset += x.width) {
                 for (size_t j = start; j < stop; ++j) {
                     Byte residue = x.p[offset + j];

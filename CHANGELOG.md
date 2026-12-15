@@ -6,6 +6,11 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.9 — 2026-12-15
+
+- Fix the Windows MSVC build of the trimming kernel by keeping the column
+  block size outside the worker lambda. Scoring and block sizes are unchanged.
+
 ## 0.38.8 — 2026-12-15
 
 - Add [`trim`](docs/alignment-trimming.md) for protein and codon alignments
