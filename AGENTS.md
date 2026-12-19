@@ -49,11 +49,10 @@ Use the matching skill in `.agents/skills/` for the work in scope.
 
 # Working on CDSKIT
 
-Read [README.md](README.md) for the CLI/output contract and
-[TESTING.md](TESTING.md) for setup and change-specific checks. There is no
-separate CONTRIBUTING guide. Read only the relevant command page in `wiki/`;
-for documentation edits use [docs/documentation.md](docs/documentation.md),
-and before push use [RELEASING.md](RELEASING.md).
+Use [TESTING.md](TESTING.md) for setup and check selection. For CLI or output
+changes consult [README.md](README.md) and the affected `wiki/` page. For docs
+use [documentation](docs/documentation.md), and for push use
+[RELEASING.md](RELEASING.md).
 
 ## Start and verify
 
@@ -95,10 +94,6 @@ in `atomicio.py`, and TSV contracts in `tsvio.py`. For localization, start with
   to repair an unrelated environment issue. Pipeline examples include large-model
   training and placeholder revisions, and are not smoke commands.
 
-At completion review `git diff --check` and the file list, report checks and
-results (including skips, static-only checks and blockers), and distinguish
-local validation from CI. Use the existing push skill and release procedure for
-requested publication. CLI example checks can use
+Check the file list and `git diff --check`. Distinguish local evidence from CI.
+CLI example checks can use
 [verify-cli-example](.agents/skills/verify-cli-example/SKILL.md).
-
-
