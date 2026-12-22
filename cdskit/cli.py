@@ -4,6 +4,7 @@ import argparse
 import sys
 
 from cdskit import __version__
+from cdskit.aa_colors import DEFAULT_PALETTE, PALETTES
 from cdskit.cliutil import (
     CdskitArgumentParser,
     DeprecatedNegatedBooleanAction,
@@ -2091,17 +2092,104 @@ p_stats.add_argument(
 p_stats.set_defaults(handler=command_stats)
 
 
+p_asr = subparsers.add_parser(
+    "asr",
+    help="Export ancestral proteins and posterior probabilities from IQ-TREE.",
+    parents=[p_version, p_codon],
+)
+p_asr.add_argument(
+    "-s",
+    "--seq_file",
+    dest="seqfile",
+    required=True,
+    help="Aligned tip FASTA used by IQ-TREE.",
+)
+p_asr.add_argument(
+    "--state", required=True, help="IQ-TREE .state file with AA or codon probabilities."
+)
+p_asr.add_argument(
+    "--treefile", required=True, help="IQ-TREE .treefile matching --state."
+)
+p_asr.add_argument(
+    "--rooted_tree",
+    help="Rooted Newick with the same unrooted topology. Required for clade masks and branch IDs.",
+)
+p_asr.add_argument(
+    "-o", "--out_dir", required=True, help="New directory for FASTA and TSV outputs."
+)
+selection = p_asr.add_mutually_exclusive_group()
+selection.add_argument(
+    "--nodes",
+    help="Comma-separated IQ-TREE node names. Default: all fitted internal nodes.",
+)
+selection.add_argument(
+    "--branches",
+    help="Comma-separated numerical labels on the rooted tree, e.g. 12,14.",
+)
+p_asr.add_argument(
+    "--include_tips",
+    help="Comma-separated tip IDs to include in the alignment for plotting.",
+)
+p_asr.add_argument(
+    "--mask",
+    choices=("none", "csubst", "occupancy", "indel"),
+    default="none",
+    help="Site mask. Default: none. indel uses two-state parsimony.",
+)
+p_asr.add_argument(
+    "--min_occupancy",
+    type=finite_float,
+    help="Minimum descendant occupancy for --mask occupancy (default 0.5).",
+)
+p_asr.add_argument(
+    "--terminal_gaps",
+    choices=("missing", "gap"),
+    help="Terminal gaps in --mask indel (default missing).",
+)
+p_asr.set_defaults(
+    handler=lazy_command(
+        command="asr", module_name="cdskit.asr", function_name="asr_main"
+    )
+)
+
 command_plot = lazy_command(
     command="plot", module_name="cdskit.plot", function_name="plot_main"
 )
 
 help_plot = (
-    "Plotting alignment-level CDS summaries and alignment views. See `cdskit plot -h`"
+    "Plot CDS summaries or nucleotide and protein alignments. See `cdskit plot -h`"
 )
 p_plot = subparsers.add_parser(
     "plot",
     help=help_plot,
     parents=[p_version, p_infile, p_viz_outfile, p_codon, p_threads],
+)
+p_plot.add_argument(
+    "--seq_type",
+    choices=("dna", "protein", "aa"),
+    default="dna",
+    help="Use protein for an amino-acid MSA.",
+)
+p_plot.add_argument(
+    "--posterior_file", help="cdskit asr posterior.tsv.gz for a protein MSA."
+)
+p_plot.add_argument(
+    "--aa_palette",
+    choices=tuple(PALETTES),
+    default=argparse.SUPPRESS,
+    help=f"Amino-acid colors for CDS and protein MSAs (default {DEFAULT_PALETTE}). muted and vivid distinguish 20 residues. cdskit uses the original eight groups.",
+)
+p_plot.add_argument(
+    "--reference", help="Protein FASTA ID for ungapped reference coordinates."
+)
+p_plot.add_argument(
+    "--highlight_sites",
+    help="Comma-separated 1-based reference positions, or alignment columns without --reference.",
+)
+p_plot.add_argument(
+    "--hide_all_gap",
+    action="store_true",
+    help="Hide all-gap protein columns, retaining original coordinate labels.",
 )
 p_plot.add_argument(
     "--mode",
@@ -2111,7 +2199,7 @@ p_plot.add_argument(
     required=False,
     action="store",
     choices=["summary", "map", "msa"],
-    help='default=%(default)s: Plot mode. "summary" draws site-level QC lines; "map" draws a sequence-by-site codon-state tile map; "msa" draws a nucleotide alignment with consensus codon/AA and an AA frequency logo.',
+    help="Plot mode. Use summary or map for CDS quality, msa for aligned DNA or proteins.",
 )
 p_plot.add_argument(
     "--width",
@@ -2145,11 +2233,11 @@ p_plot.add_argument(
 p_plot.add_argument(
     "--row_height",
     metavar="INT",
-    default=18,
+    default=argparse.SUPPRESS,
     type=int,
     required=False,
     action="store",
-    help="default=%(default)s: Height of each sequence row in pixels when --mode=map or --mode=msa.",
+    help="Row height in pixels for map or msa (DNA 18, protein 14). Protein letters and cell width scale with this value.",
 )
 p_plot.add_argument(
     "--label_width",
@@ -2167,7 +2255,7 @@ p_plot.add_argument(
     type=int,
     required=False,
     action="store",
-    help="default=%(default)s: Number of alignment columns per block when --mode=msa. Must be a multiple of three.",
+    help="default=%(default)s: Number of alignment columns per MSA block. For DNA use a multiple of three.",
 )
 p_plot.add_argument(
     "--min_clean_fraction",

@@ -7,7 +7,42 @@ import pytest
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
+from cdskit.aa_colors import CDSKIT, MUTED, VIVID
+from cdskit.cli import main
 from cdskit.plot import plot_main
+
+
+@pytest.mark.parametrize("seq_type,sequence", [("dna", "ATGTTT"), ("protein", "MF")])
+def test_msa_palette_default_and_overrides(tmp_path, seq_type, sequence):
+    source = tmp_path / "input.fa"
+    source.write_text(f">one\n{sequence}\n>two\n{sequence}\n")
+    output = tmp_path / "output.svg"
+    args = [
+        "plot",
+        "--mode",
+        "msa",
+        "--seq_type",
+        seq_type,
+        "-s",
+        str(source),
+        "-o",
+        str(output),
+    ]
+    for name, colors in [
+        (None, MUTED),
+        ("vivid", VIVID),
+        ("cdskit", CDSKIT),
+        ("muted", MUTED),
+    ]:
+        options = ["--aa_palette", name] if name else []
+        assert main([*args, *options]) == 0
+        svg = output.read_text().lower()
+        for aa in "MF":
+            # Two observations and either a legend key or consensus and logo.
+            expected = 3 if seq_type == "protein" else 4
+            assert svg.count("fill: " + colors[aa].lower()) >= expected
+        if colors is not MUTED:
+            assert MUTED["M"] not in svg
 
 
 class TestPlotMain:

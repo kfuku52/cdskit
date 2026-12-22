@@ -22,11 +22,14 @@ COMMAND_PATHS = {
         "mask",
         "parsegb",
         "rmseq",
-        "plot",
     )
 }
 COMMAND_PATHS.update(
     {
+        "plot": CommandPaths(inputs=("seqfile", "posterior_file")),
+        "asr": CommandPaths(
+            inputs=("seqfile", "state", "treefile", "rooted_tree"), outputs=("out_dir",)
+        ),
         "label": CommandPaths(
             inputs=("seqfile", "mapping_in"), outputs=("outfile", "mapping_out")
         ),

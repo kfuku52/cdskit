@@ -19,6 +19,7 @@ from matplotlib.patches import Patch, PathPatch, Rectangle
 from matplotlib.textpath import TextPath
 from matplotlib.transforms import Affine2D
 
+from cdskit.aa_colors import CDSKIT, MUTED, get_aa_palette
 from cdskit.codonarray import codon_states
 from cdskit.codonutil import (
     analyze_codon,
@@ -218,29 +219,13 @@ def _msa_color_for_char(ch):
     return COL_OTHER
 
 
-def _aa_color_for_char(ch):
+def _aa_color_for_char(ch, colors=MUTED):
     ch_upper = str(ch).upper()
-    if ch_upper in ("D", "E"):
-        return "#d73027"
-    if ch_upper in ("K", "R", "H"):
-        return "#4575b4"
-    if ch_upper in ("S", "T", "N", "Q"):
-        return "#74add1"
-    if ch_upper in ("A", "V", "I", "L", "M"):
-        return "#66bd63"
-    if ch_upper in ("F", "W", "Y"):
-        return "#1a9850"
-    if ch_upper == "G":
-        return "#fdae61"
-    if ch_upper == "P":
-        return "#f46d43"
-    if ch_upper == "C":
-        return "#ffd92f"
     if ch_upper == "*":
         return "#212121"
     if ch_upper == "-":
         return "#b0bec5"
-    return "#9c89b8"
+    return colors.get(ch_upper, "#9c89b8")
 
 
 def _translate_codon_for_msa(codon, codontable, forward_table, stop_codons):
@@ -368,7 +353,7 @@ def _draw_msa_rect(
     )
 
 
-def _draw_logo_letter(ax, letter, x, y, width, height):
+def _draw_logo_letter(ax, letter, x, y, width, height, color):
     if height <= 0:
         return
     text_path = TextPath((0, 0), str(letter), size=1, prop=LOGO_FONT)
@@ -394,7 +379,7 @@ def _draw_logo_letter(ax, letter, x, y, width, height):
         PathPatch(
             text_path,
             transform=transform,
-            facecolor=_aa_color_for_char(letter),
+            facecolor=color,
             edgecolor="none",
         )
     )
@@ -453,7 +438,7 @@ def _draw_boxed_tick(ax, center_x, center_y, box_width, box_height, text, fontsi
     )
 
 
-def _draw_aa_logo(ax, freqs, nt_start, y_top, logo_height):
+def _draw_aa_logo(ax, freqs, nt_start, y_top, logo_height, colors):
     logo_box_width = 2.52
     logo_box_left = nt_start + 1.0 - (logo_box_width / 2.0)
     _draw_msa_rect(
@@ -479,6 +464,7 @@ def _draw_aa_logo(ax, freqs, nt_start, y_top, logo_height):
             letter_top,
             logo_box_width - 0.20,
             letter_height,
+            _aa_color_for_char(aa, colors),
         )
         current_bottom = letter_top
 
@@ -492,6 +478,7 @@ def _draw_sequence_split_row(
     panel_height,
     aa_font_size,
     codon_font_size,
+    colors,
     aa_alpha=0.16,
     draw_panel=True,
 ):
@@ -515,16 +502,24 @@ def _draw_sequence_split_row(
             linewidth=0.0,
         )
 
+    color = _aa_color_for_char(aa, colors)
+    if colors is CDSKIT or aa not in colors:
+        background, foreground = to_rgba(color, alpha=aa_alpha), color
+    else:
+        background = color
+        red, green, blue, _ = to_rgba(color)
+        lightness = 0.299 * red + 0.587 * green + 0.114 * blue
+        foreground = COL_MSA_TEXT if lightness >= 0.55 else "white"
     _draw_centered_box_text(
         ax=ax,
         center_x=nt_start + 1.0,
         center_y=aa_center_y,
         box_width=2.52,
         box_height=aa_height,
-        facecolor=to_rgba(_aa_color_for_char(aa), alpha=aa_alpha),
+        facecolor=background,
         text=aa,
         fontsize=aa_font_size,
-        text_color=_aa_color_for_char(aa),
+        text_color=foreground,
         fontweight="bold",
         linewidth=0.45,
     )
@@ -587,7 +582,7 @@ def _get_msa_block_layout(num_records):
 
 
 def _draw_msa_block(
-    ax, records, msa_summary, start, end, wrap, font_size, y_offset, layout
+    ax, records, msa_summary, start, end, wrap, font_size, y_offset, layout, colors
 ):
     block_len = end - start
     block_codons = block_len // 3
@@ -630,6 +625,7 @@ def _draw_msa_block(
             panel_height=consensus_panel_height,
             aa_font_size=consensus_aa_font_size,
             codon_font_size=consensus_codon_font_size,
+            colors=colors,
             aa_alpha=0.18,
             draw_panel=False,
         )
@@ -639,6 +635,7 @@ def _draw_msa_block(
             nt_start=nt_start,
             y_top=logo_y_top,
             logo_height=logo_height,
+            colors=colors,
         )
 
     aa_font_size = max(font_size - 0.6, 5)
@@ -668,6 +665,7 @@ def _draw_msa_block(
                 panel_height=row_panel_height,
                 aa_font_size=aa_font_size,
                 codon_font_size=codon_font_size,
+                colors=colors,
                 draw_panel=False,
             )
 
@@ -1139,6 +1137,7 @@ def _build_map_figure(records, summary, args):
 
 
 def _build_msa_figure(records, args):
+    colors = get_aa_palette(getattr(args, "aa_palette", None))
     width = _int_arg("--width", getattr(args, "width", DEFAULT_WIDTH), DEFAULT_WIDTH)
     base_height = _int_arg(
         "--height", getattr(args, "height", DEFAULT_HEIGHT), DEFAULT_HEIGHT
@@ -1254,6 +1253,7 @@ def _build_msa_figure(records, args):
             font_size=font_size,
             y_offset=block_idx * (block_layout["total_height"] + block_gap),
             layout=block_layout,
+            colors=colors,
         )
 
     return fig
@@ -1267,6 +1267,40 @@ def plot_main(args):
     )
     records = read_seqs(seqfile=args.seqfile, seqformat=args.inseqformat)
     threads = resolve_threads(getattr(args, "threads", 1))
+    protein = getattr(args, "seq_type", "dna") in ("aa", "protein")
+    if protein and mode == "msa":
+        from cdskit.protein_plot import protein_msa
+
+        stop_if_not_aligned(records)
+        dimensions = {
+            key: _int_arg("--" + key, getattr(args, key, None), default)
+            for key, default in (
+                ("width", DEFAULT_WIDTH),
+                ("height", DEFAULT_HEIGHT),
+                ("label_width", DEFAULT_LABEL_WIDTH),
+                ("row_height", 14),
+                ("wrap", DEFAULT_WRAP),
+            )
+        }
+        payload = protein_msa(
+            records, args, plotformat, _serialize_figure, **dimensions
+        )
+        _write_serialized_plot(payload, outfile, plotformat)
+        return payload
+    if mode != "msa" and getattr(args, "aa_palette", None) is not None:
+        raise ValueError("--aa_palette requires --mode msa.")
+    if protein or any(
+        getattr(args, name, None)
+        for name in (
+            "posterior_file",
+            "reference",
+            "highlight_sites",
+            "hide_all_gap",
+        )
+    ):
+        raise ValueError(
+            "Protein alignment options require --mode msa --seq_type protein."
+        )
     stop_if_not_dna(records=records, label="--seq_file")
     stop_if_not_aligned(records=records)
     stop_if_not_multiple_of_three(records=records)

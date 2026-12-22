@@ -6,6 +6,15 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.11 — 2026-12-22
+
+- Add `asr` to export ancestral proteins and site posteriors from IQ-TREE
+  amino-acid or codon output. Select fitted nodes or rooted branch IDs and
+  optionally mask sites by clade support, occupancy or binary parsimony.
+- Add protein alignments with posterior bars and reference coordinates to
+  `plot --mode msa`. Both CDS and protein views default to `muted`.
+  Use `--aa_palette cdskit` to reproduce the previous CDS colors.
+
 ## 0.38.10 — 2026-12-16
 
 - Let `localize --model latest` reuse an existing project selection through
