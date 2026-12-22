@@ -121,12 +121,9 @@ def test_posterior_bar_area():
 @pytest.mark.parametrize("palette", PALETTES)
 def test_protein_palette_applies_to_cells_and_legend(tmp_path, example, palette):
     assert main([*example, "--nodes", "X", "--include_tips", "a"]) == 0
+    protein = ["plot", "--mode", "msa", "--seq_type", "aa"]
     options = [
-        "plot",
-        "--mode",
-        "msa",
-        "--seq_type",
-        "aa",
+        *protein,
         "-s",
         "export/alignment.fa",
         "--posterior_file",
@@ -142,9 +139,13 @@ def test_protein_palette_applies_to_cells_and_legend(tmp_path, example, palette)
     # One legend entry plus observed A and each of the three PP segments.
     for aa in "AMCF":
         assert svg.count(colors[aa].lower()) >= 2
+    # All fixture probabilities are zero or >= 2%, so only the key uses grey.
+    assert svg.count(OTHER) == 1
     if palette == "muted":
         assert main(options) == 0
         assert VIVID["F"].lower() not in (tmp_path / "plot.svg").read_text()
+        assert main([*protein, "-s", "a.fa", "-o", "tips.svg"]) == 0
+        assert OTHER not in (tmp_path / "tips.svg").read_text()
     assert main(["plot", "-s", "a.fa", "--aa_palette", palette, "-o", "no.svg"]) == 1
     assert not (tmp_path / "no.svg").exists()
 

@@ -6,6 +6,11 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.12 — 2026-12-22
+
+- Show a grey swatch for `other` in the protein alignment legend. It matches
+  the bar segment that groups amino acids with less than 2% probability each.
+
 ## 0.38.11 — 2026-12-22
 
 - Add `asr` to export ancestral proteins and site posteriors from IQ-TREE

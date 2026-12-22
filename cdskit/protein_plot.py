@@ -39,6 +39,10 @@ def _outline(colors):
     return [effects.withStroke(linewidth=width, foreground="white")]
 
 
+def _fill_alpha(colors):
+    return 0.32 if colors is CDSKIT else 1
+
+
 def _display_names(sequences):
     labels = [k if len(k) <= 24 else k[:13] + "…" + k[-8:] for k in sequences]
     if len(set(labels)) != len(labels):
@@ -240,7 +244,7 @@ def _block(ax, columns, seqs, pp, coords, targets, reference, size, colors):
                 facecolors=fills,
                 edgecolors="none",
                 linewidths=0,
-                alpha=0.32 if colors is CDSKIT else 1,
+                alpha=_fill_alpha(colors),
             ),
             autolim=False,
         )
@@ -325,9 +329,10 @@ def protein_msa(
             else "Observed amino acids"
         )
         heading(22, 40, subtitle, fontsize=8)
+        legend_x, spacing = 28, 26
         for j, aa in enumerate(AA):
             heading(
-                28 + j * 26,
+                legend_x + j * spacing,
                 66,
                 aa,
                 fontsize=8,
@@ -336,12 +341,24 @@ def protein_msa(
                     "facecolor": colors[aa],
                     "edgecolor": "none",
                     "pad": 2,
-                    "alpha": 0.32 if colors is CDSKIT else 1,
+                    "alpha": _fill_alpha(colors),
                 },
                 path_effects=_outline(colors),
             )
         if pp:
-            heading(555, 66, "Grey = other (<2% each)     /// = masked", fontsize=8)
+            # Match the padded 8 pt letter boxes in the next legend slot.
+            x = legend_x + len(AA) * spacing
+            fig.add_artist(
+                Rectangle(
+                    ((x - 2) / width, 1 - 80 / height),
+                    14 / width,
+                    17 / height,
+                    facecolor=OTHER,
+                    edgecolor="none",
+                    alpha=_fill_alpha(colors),
+                )
+            )
+            heading(x + 18, 66, "= other (<2% each)     /// = masked", fontsize=8)
         for j, subset in enumerate(blocks[start : start + per_page]):
             top = header + j * stride
             ax = fig.add_axes(
