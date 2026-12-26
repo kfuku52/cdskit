@@ -14,10 +14,14 @@ def new_directory(destination):
     if os.path.lexists(destination):
         raise ValueError(f"Output directory already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+    # Anchor both paths before yielding. tempfile can collapse '..' before
+    # following symlinks, so resolve the parent but leave the leaf for lexists.
+    parent = destination.parent.resolve(strict=True)
+    target = parent / destination.name
+    with tempfile.TemporaryDirectory(dir=parent) as temp:
         stage = Path(temp) / "dataset"
         stage.mkdir()
         yield stage
-        if os.path.lexists(destination):
+        if os.path.lexists(target):
             raise ValueError(f"Output directory already exists: {destination}")
-        stage.rename(destination)
+        stage.rename(target)
