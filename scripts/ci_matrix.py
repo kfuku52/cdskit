@@ -28,9 +28,12 @@ def platform_coverage_required(paths: list[str]) -> bool:
             return True
         if path.startswith("tests/ml/"):
             continue
-        if path in {"pyproject.toml", "uv.lock", "MANIFEST.in"} or path.startswith(
-            (".github/", "scripts/", "tests/")
-        ):
+        if path in {
+            "pyproject.toml",
+            "setup.py",
+            "uv.lock",
+            "MANIFEST.in",
+        } or path.startswith((".github/", "scripts/", "tests/")):
             return True
         if path.startswith("cdskit/") and not path.startswith(
             (
@@ -79,10 +82,15 @@ def main() -> None:
                     ["git", "fetch", "--no-tags", "--depth=1", "origin", base],
                     check=True,
                 )
+            # Treat moves as deletion plus addition so both paths select coverage.
             changed = subprocess.check_output(
-                ["git", "diff", "--name-only", "-z", base, "HEAD"]
+                ["git", "diff", "--no-renames", "--name-only", "-z", base, "HEAD"]
             )
-            paths = changed.decode().rstrip("\0").split("\0")
+            paths = [
+                path.decode(errors="surrogateescape")
+                for path in changed.split(b"\0")
+                if path
+            ]
     matrix = core_matrix(event, paths)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write("core_matrix=" + json.dumps(matrix) + "\n")
