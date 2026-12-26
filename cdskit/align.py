@@ -3,14 +3,11 @@
 from __future__ import annotations
 
 import csv
-import gzip
-import io
 import math
 import re
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
 from itertools import compress
 from pathlib import Path
 
@@ -253,30 +250,15 @@ def _run_mafft(executable, source, output, seq_type, threads, options):
         subprocess.run(command, stdout=handle, check=True)
 
 
-@contextmanager
-def _fasta_output(path):
-    if path.suffix.lower() != ".gz":
-        with open_text(path, "wt", newline="\n") as text:
-            yield text
-        return
-
-    # Keep the staging filename and wall-clock time out of the gzip header.
-    with (
-        path.open("wb") as raw,
-        gzip.GzipFile(
-            filename="", mode="wb", fileobj=raw, compresslevel=1, mtime=0
-        ) as zipped,
-        io.TextIOWrapper(zipped, encoding="utf-8", newline="\n") as text,
-    ):
-        yield text
-
-
 def _write_output(
     alignment, candidates, selected, destination, raw_codons, codon_table
 ):
     final_core = {}
     width = None
-    with alignment.open("rb") as aligned, _fasta_output(destination) as handle:
+    with (
+        alignment.open("rb") as aligned,
+        open_text(destination, "wt", newline="\n") as handle,
+    ):
         offsets = fasta_offsets(aligned)
         if offsets.keys() != candidates.keys():
             raise ValueError("MAFFT changed the sequence IDs.")

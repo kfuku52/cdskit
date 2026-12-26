@@ -176,6 +176,67 @@ class _TextReader(io.TextIOWrapper):
         self.mode: str = mode
 
 
+class _GzipSink:
+    """Let gzip drain its buffers on close without retrying failed output."""
+
+    def __init__(self, output):
+        self.raw = output
+        self.closing = False
+        self.error: BaseException | None = None
+
+    def fileno(self):
+        return self.raw.fileno()
+
+    def _call(self, method, *args):
+        if self.error is None:
+            try:
+                return method(*args)
+            except BaseException as exc:
+                self.error = exc
+        if not self.closing:
+            raise self.error
+
+    def write(self, data):
+        written = self._call(self.raw.write, data)
+        # Only discard bytes during cleanup. close() raises the first error.
+        return written if self.error is None else len(data)
+
+    def flush(self):
+        self._call(self.raw.flush)
+
+    def close(self):
+        try:
+            self.raw.close()
+        finally:
+            if self.error is not None:
+                error, self.error = self.error, None
+                raise error
+
+
+class _GzipWriter(gzip.GzipFile):
+    """Write a reproducible header and own the file supplied to GzipFile."""
+
+    _sink: _GzipSink | None = None
+
+    def __init__(self, sink):
+        super().__init__(filename="", mode="wb", fileobj=sink, compresslevel=1, mtime=0)
+        # Take ownership only after the anonymous header was written.
+        self.name = sink.raw.name
+        self._sink = sink
+
+    def close(self):
+        sink, self._sink = self._sink, None
+        if sink is None:
+            return
+        # A write error escaping GzipFile.close() can leave buffered data to be
+        # flushed after the GzipFile itself has already been finalized.
+        sink.closing = True
+        try:
+            super().close()
+        finally:
+            sink.close()
+
+
 def _input_suffix(path, magic):
     if magic.startswith(b"\x1f\x8b"):
         return ".gz"
@@ -222,6 +283,15 @@ def open_text(path, mode="rt", errors="strict", *, newline=None, encoding="utf-8
             raise
 
     suffix = path.suffix.lower()
+    if suffix == ".gz" and mode == "wt":
+        output: _GzipSink | _GzipWriter = _GzipSink(path.open("wb"))
+        try:
+            output = _GzipWriter(output)
+            return io.TextIOWrapper(output, **options)
+        except BaseException:
+            output.close()
+            raise
+
     if mode.startswith("r"):
         with path.open("rb") as probe:
             suffix = _input_suffix(path, probe.read(3))

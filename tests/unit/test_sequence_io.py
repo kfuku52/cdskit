@@ -1,13 +1,121 @@
-"""Streaming and input errors shared by sequence readers."""
+"""Streaming, compression and error handling for sequence text."""
 
 import bz2
 import gzip
 import io
+import zlib
 from pathlib import Path
 
 import pytest
 
+from cdskit.atomicio import atomic_output_path
 from cdskit.sequence_io import open_text
+
+
+def test_gzip_text_matches_align_bytes_across_named_and_staged_paths(tmp_path):
+    text = ">séquence\nACGT\n"
+    # Reference the original align writer, including its text flush on close.
+    expected = io.BytesIO()
+    with (
+        gzip.GzipFile(
+            filename="", mode="wb", fileobj=expected, compresslevel=1, mtime=0
+        ) as zipped,
+        io.TextIOWrapper(zipped, encoding="utf-8", newline="\n") as stream,
+    ):
+        stream.write(text)
+
+    named = tmp_path / "first.fa.gz"
+    with open_text(named, "wt", newline="\n") as stream:
+        stream.write(text)
+    data = named.read_bytes()
+    assert data[3:8] == bytes(5)  # No filename flag or timestamp.
+    assert data == expected.getvalue()
+    assert gzip.decompress(data) == text.encode()
+
+    staged = tmp_path / "second.fa.GZ"
+    for _ in range(2):
+        with atomic_output_path(staged) as temporary:
+            with open_text(temporary, "wt", newline="\n") as stream:
+                stream.write(text)
+        assert staged.read_bytes() == data
+    with open_text(staged, newline="") as stream:
+        assert stream.read() == text
+
+
+@pytest.fixture
+def raw_output(tmp_path, monkeypatch):
+    # Keep a reference so garbage collection cannot hide a missing close.
+    with (tmp_path / "output.gz").open("wb") as raw:
+        monkeypatch.setattr(Path, "open", lambda path, mode: raw)
+        yield raw
+
+
+def test_gzip_text_stream_and_explicit_close(raw_output):
+    path = raw_output.name
+    stream = open_text(path, "wt", encoding="ascii", errors="replace", newline="\r\n")
+    try:
+        assert isinstance(stream, io.TextIOWrapper)
+        assert stream.name == path
+        assert stream.fileno() == raw_output.fileno()
+        assert stream.writable() and not stream.readable()
+        assert stream.write("café\n") == 5
+        stream.flush()
+        assert stream.tell() == 6
+        with open(path, "rb") as partial:
+            decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            assert decoder.decompress(partial.read()) == b"caf?\r\n"
+        stream.writelines(["next\n", "last"])
+    finally:
+        stream.close()
+    stream.close()
+    assert stream.closed and stream.buffer.closed and raw_output.closed
+    with gzip.open(path, "rb") as source:
+        assert source.read() == b"caf?\r\nnext\r\nlast"
+
+
+def test_gzip_text_setup_error_closes_output(raw_output):
+    with pytest.raises(LookupError):
+        open_text(raw_output.name, "wt", encoding="unknown-encoding")
+    assert raw_output.closed
+
+
+@pytest.mark.parametrize("failure", ["header", "close", "trailer"])
+def test_gzip_write_error_closes_output(raw_output, monkeypatch, failure):
+    errors = []
+
+    def fail_write(data):
+        errors.append(OSError("write failed"))
+        raise errors[-1]
+
+    if failure == "header":
+        monkeypatch.setattr(raw_output, "write", fail_write)
+        with pytest.raises(OSError, match="write failed") as exc:
+            open_text(raw_output.name, "wt")
+    else:
+        stream = open_text(raw_output.name, "wt")
+        stream.write("text")
+        if failure == "trailer":
+            # Flush the text first so the error occurs inside GzipFile.close().
+            stream = stream.detach()
+        monkeypatch.setattr(raw_output, "write", fail_write)
+        with pytest.raises(OSError, match="write failed") as exc:
+            stream.close()
+        assert stream.closed and raw_output.closed
+        stream.close()
+    assert exc.value is errors[0]
+    assert raw_output.closed
+
+
+def test_gzip_exclusive_and_append_modes(tmp_path):
+    path = tmp_path / "output.gz"
+    with open_text(path, "xt") as stream:
+        stream.write("first")
+    with pytest.raises(FileExistsError):
+        open_text(path, "xt")
+    with open_text(path, "at") as stream:
+        stream.write("second")
+    with open_text(path) as stream:
+        assert stream.read() == "firstsecond"
 
 
 @pytest.mark.parametrize("codec", [gzip, bz2])
