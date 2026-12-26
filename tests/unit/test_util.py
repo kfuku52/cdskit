@@ -409,6 +409,61 @@ class TestReadGff:
             "Number of input GFF unique seqids: 1"
         )
 
+    def test_strips_fields_before_sizing_and_keeps_escapes(self, tmp_path, capsys):
+        path = tmp_path / "fields.gff"
+        path.write_text(
+            "  ##gff-version 3  \n"
+            " chr%20雪 \t src \t gene \t +01 \t 7 \t 2.5 \t - \t 0 \t ID=a%3Bb \n"
+            " ### \n"
+            "chr 雪\t\tCDS\t2\t7\t.\t+\t.\tID=c\n"
+            "  ##FASTA\n>chr\n",
+            encoding="utf-8",
+        )
+        result = util.read_gff(path)
+        assert result["header"] == ["##gff-version 3", "###"]
+        assert result["group_boundaries"] == [1]
+        data = result["data"]
+        assert data.tolist() == [
+            ("chr%20雪", "src", "gene", 1, 7, "2.5", "-", "0", "ID=a%3Bb"),
+            ("chr 雪", "", "CDS", 2, 7, ".", "+", ".", "ID=c"),
+        ]
+        widths = ("U7", "U3", "U4", "i8", "i8", "U3", "U1", "U1", "U8")
+        assert data.dtype == np.dtype(list(zip(util.GFF_COLUMNS, widths, strict=True)))
+        assert capsys.readouterr().err == (
+            "Number of input GFF header lines: 2\n"
+            "Number of input GFF records: 2\n"
+            "Number of input GFF unique seqids: 2\n"
+        )
+
+    @pytest.mark.parametrize(
+        ("row", "problem"),
+        [
+            (
+                "s\tsrc\tgene\t1\t9\t.\t+\t.\t",
+                "should contain exactly 9 tab-separated fields",
+            ),
+            (
+                "s\tsrc\tgene\tx\t9\t.\t+\t.\tID=g\textra",
+                "should contain exactly 9 tab-separated fields",
+            ),
+            (
+                "s\tsrc\tgene\tbad\t9\t.\t+\t.\tID=g",
+                "has a non-integer start or end coordinate",
+            ),
+            (
+                "s\tsrc\tgene\t1\tbad\t.\t+\t.\tID=g",
+                "has a non-integer start or end coordinate",
+            ),
+        ],
+    )
+    def test_malformed_row_reports_physical_line(self, tmp_path, capsys, row, problem):
+        path = tmp_path / "bad.gff"
+        path.write_text("##gff-version 3\n\ns\tsrc\tgene\t1\t2\t.\t+\t.\tID=a\n" + row)
+        with pytest.raises(ValueError) as error:
+            util.read_gff(path)
+        assert str(error.value) == f"GFF line 4 {problem}."
+        assert capsys.readouterr().err == ""
+
     def test_group_delimiter_roundtrip_preserves_feature_boundary(self, tmp_path):
         source = tmp_path / "grouped.gff"
         output = tmp_path / "roundtrip.gff"

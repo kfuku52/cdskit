@@ -758,16 +758,16 @@ def read_gff(gff_file: Any) -> dict[str, Any]:
     with open(gff_file, "r", encoding="utf-8") as f:
         for line_number, line in enumerate(f, start=1):
             line = line.strip()
-            if line.startswith("##FASTA"):
-                break
             if not line:
                 continue
-            if line.startswith("#"):
+            if line[0] == "#":
+                if line.startswith("##FASTA"):
+                    break
                 header_lines.append(line)
                 if line == "###":
                     group_boundaries.append(len(rows))
             else:
-                fields = list(map(str.strip, line.split("\t")))
+                fields = line.split("\t", len(GFF_COLUMNS))
                 if len(fields) != len(GFF_COLUMNS):
                     raise ValueError(
                         "GFF line {} should contain exactly 9 tab-separated fields.".format(
@@ -775,18 +775,32 @@ def read_gff(gff_file: Any) -> dict[str, Any]:
                         )
                     )
                 try:
-                    start = int(fields[3])
-                    end = int(fields[4])
+                    start = int(fields[3].strip())
+                    end = int(fields[4].strip())
                 except ValueError as exc:
                     raise ValueError(
                         "GFF line {} has a non-integer start or end coordinate.".format(
                             line_number
                         )
                     ) from exc
-                rows.append((*fields[:3], start, end, *fields[5:]))
+                # Strip directly into the row to avoid a second list and slices.
+                seqid = fields[0].strip()
+                rows.append(
+                    (
+                        seqid,
+                        fields[1].strip(),
+                        fields[2].strip(),
+                        start,
+                        end,
+                        fields[5].strip(),
+                        fields[6].strip(),
+                        fields[7].strip(),
+                        fields[8].strip(),
+                    )
+                )
                 # NumPy's fixed-width Unicode field discards trailing NULs
                 # when comparing values. Match that normalization here.
-                seqids.add(fields[0].rstrip("\0"))
+                seqids.add(seqid.rstrip("\0"))
     if len(rows) == 0:
         data = np.array([], dtype=GFF_DTYPE)
     else:
