@@ -2,12 +2,14 @@
 """Select the newest published CDSKIT localization checkpoint once per cache."""
 
 import argparse
+from collections.abc import Mapping
 from filelock import FileLock
 import json
 import re
 import urllib.request
 from pathlib import Path, PureWindowsPath
 
+from cdskit import _strict_json
 from cdskit.atomicio import (
     atomic_output_paths,
     atomic_write_json,
@@ -126,6 +128,43 @@ def _cache_component(name):
     )
 
 
+def _read_selection(manifest):
+    try:
+        return _strict_json.loads(manifest.read_text(encoding="utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"Invalid JSON in {manifest}: {exc}") from exc
+
+
+def _validate_fields(spec, source, *, require_url):
+    name = spec.get("filename")
+    if not _cache_component(name) or not name.strip() or "\0" in name:
+        raise ValueError(f"Invalid CDSKIT model filename in {source}")
+    digest = spec.get("sha256")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError(f"{source}: sha256 must be 64 lowercase hexadecimal digits")
+    if require_url:
+        url = spec.get("url")
+        if not isinstance(url, str) or not url.strip() or "\0" in url:
+            raise ValueError(f"{source}: url must be a nonempty string")
+
+
+def _selection_spec(spec, *, manifest=None):
+    source = manifest if manifest is not None else "CDSKIT model selector result"
+    if not isinstance(spec, Mapping):
+        raise ValueError(f"{source}: expected a JSON object")
+    if manifest is None:
+        # Validate and publish the same detached JSON snapshot.
+        spec = dict(spec)
+        try:
+            spec = _strict_json.loads(json.dumps(spec, allow_nan=False))
+        except (TypeError, ValueError, RecursionError) as exc:
+            # Prefer a field-specific error for e.g. a bytes digest.
+            _validate_fields(spec, source, require_url=True)
+            raise ValueError(f"Invalid JSON in {source}: {exc}") from exc
+    _validate_fields(spec, source, require_url=manifest is None)
+    return spec
+
+
 def resolve(
     cache_dir,
     allow_download=True,
@@ -143,9 +182,10 @@ def resolve(
     manifest = cache / "selection.json"
     lock = cache / "selection.lock"
     with FileLock(str(lock)):
-        cached = manifest.exists()
+        # A dangling selection link must also block reselection.
+        cached = manifest.exists() or manifest.is_symlink()
         if cached:
-            spec = json.loads(manifest.read_text(encoding="utf-8"))
+            spec = _read_selection(manifest)
         else:
             if not allow_download or offline_requested():
                 raise FileNotFoundError(
@@ -160,8 +200,7 @@ def resolve(
                     opener=opener,
                 )
             )
-        if not _cache_component(spec["filename"]):
-            raise ValueError("Invalid CDSKIT model filename")
+        spec = _selection_spec(spec, manifest=manifest if cached else None)
         if not _matches_selection(spec, model_family, feature_schema):
             if cached:
                 raise ValueError(

@@ -1,7 +1,6 @@
 """Assemble an ordered codon supermatrix through a disk-backed transpose."""
 
 import csv
-import json
 import re
 from itertools import chain, pairwise
 from pathlib import Path
@@ -9,6 +8,7 @@ from tempfile import TemporaryFile
 
 from Bio.SeqIO.FastaIO import SimpleFastaParser
 
+from cdskit import _strict_json
 from cdskit.output_bundle import new_directory
 from cdskit.sequence_io import open_text
 from cdskit.tsvio import read_tsv
@@ -30,19 +30,6 @@ def _identifiers(rows, key, pattern, path):
             raise ValueError(f"{path}: duplicate {key} {name!r}")
         seen.add(name)
     return names
-
-
-def _unique_object(pairs):
-    data = {}
-    for key, value in pairs:
-        if key in data:
-            raise ValueError(f"duplicate JSON key {key!r}")
-        data[key] = value
-    return data
-
-
-def _invalid_constant(value):
-    raise ValueError(f"invalid JSON number {value}")
 
 
 def _backtrim_sites(data, length):
@@ -83,11 +70,7 @@ def _source_sites(row, parent, length):
     path = parent / row["backtrim_json"]
     context = f"backtrim JSON mapping for gene {row['gene']} ({path})"
     try:
-        data = json.loads(
-            path.read_text(encoding="utf-8"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_invalid_constant,
-        )
+        data = _strict_json.loads(path.read_text(encoding="utf-8"))
         return _backtrim_sites(data, length)
     except OSError as exc:
         raise ValueError(f"Cannot read {context}: {exc.strerror}") from exc
