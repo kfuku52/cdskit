@@ -173,7 +173,25 @@ def test_invalid_times_or_unrepresentable_ratios_are_incomparable(current, previ
 
 
 @pytest.mark.parametrize(
-    "baseline", [json.dumps(_report(5e-324)), "{"], ids=["overflow", "truncated"]
+    "baseline",
+    [
+        pytest.param(json.dumps(_report(5e-324)), id="overflow"),
+        pytest.param("{", id="truncated"),
+        pytest.param("[" * 50_000 + "]" * 50_000, id="too-deep"),
+        pytest.param(
+            json.dumps(_report()).replace(
+                '"environment"', '"environment": null, "environment"'
+            ),
+            id="duplicate-environment",
+        ),
+        pytest.param(
+            json.dumps(_report()).replace(
+                '"median_seconds"', '"median_seconds": 0.1, "median_seconds"'
+            ),
+            id="duplicate-median",
+        ),
+        pytest.param(json.dumps({**_report(), "unused": float("nan")}), id="nan"),
+    ],
 )
 def test_benchmark_main_writes_strict_json_for_invalid_baseline(
     baseline, tmp_path, monkeypatch, capsys
@@ -189,6 +207,7 @@ def test_benchmark_main_writes_strict_json_for_invalid_baseline(
     captured = capsys.readouterr()
     assert json.loads(captured.out, parse_constant=pytest.fail) == report
     assert report["comparison"]["status"] == "incomparable"
+    assert captured.err.startswith("Benchmark comparison: ")
     diagnostic = captured.err.removeprefix("Benchmark comparison: ")
     assert json.loads(diagnostic, parse_constant=pytest.fail) == report["comparison"]
 

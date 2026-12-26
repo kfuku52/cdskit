@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 
 MODULE_FLOORS = {
@@ -14,6 +15,20 @@ MODULE_FLOORS = {
     "cdskit/localize_models.py": 85.0,
     "cdskit/targetp_training.py": 90.0,
 }
+
+
+# Keep this gate runnable with just the standard library.
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    data = {}
+    for key, value in pairs:
+        if key in data:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        data[key] = value
+    return data
+
+
+def _invalid_constant(value: str) -> NoReturn:
+    raise ValueError(f"invalid JSON number {value}")
 
 
 def _parse_percent(value: object) -> float | None:
@@ -62,7 +77,11 @@ def main(argv: list[str] | None = None) -> int:
     report_path = Path(args[0] if args else "coverage.json")
     try:
         with report_path.open(encoding="utf-8") as handle:
-            payload = json.load(handle)
+            payload = json.load(
+                handle,
+                object_pairs_hook=_unique_object,
+                parse_constant=_invalid_constant,
+            )
     except OSError as exc:
         failures = [str(exc)]
     except (ValueError, RecursionError) as exc:

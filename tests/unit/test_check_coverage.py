@@ -103,6 +103,27 @@ def test_main_accepts_exact_floors(report, tmp_path, monkeypatch, capsys):
     assert captured.err == ""
 
 
+@pytest.mark.parametrize(
+    "field,extra",
+    [
+        ('"files"', '"files": {}, '),
+        ('"percent_covered"', '"percent_covered": 0, '),
+        ('"files"', '"unused": NaN, '),
+        ('"files"', '"unused": Infinity, '),
+        ('"files"', '"unused": -Infinity, '),
+    ],
+)
+def test_main_rejects_ambiguous_json(report, tmp_path, capsys, field, extra):
+    path = tmp_path / "report.json"
+    contents = json.dumps(report).replace(field, extra + field, 1)
+    path.write_text(contents, encoding="utf-8")
+
+    assert main([str(path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"{path}: invalid JSON:" in captured.err
+
+
 @pytest.mark.parametrize("value", ["nan", "Infinity", 101])
 def test_main_rejects_invalid_percentage(report, tmp_path, capsys, value):
     name = next(iter(MODULE_FLOORS))

@@ -12,6 +12,7 @@ from pathlib import Path
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
+from cdskit import _strict_json
 from cdskit.degeneracy import classify_alignment_columns
 from cdskit.filter import analyze_record
 from cdskit.hammer import build_non_missing_site
@@ -189,8 +190,8 @@ def main(argv=None):
     }
     if args.baseline is not None:
         try:
-            baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-        except ValueError:
+            baseline = _strict_json.loads(args.baseline.read_text(encoding="utf-8"))
+        except (ValueError, RecursionError):
             report["comparison"] = {
                 "status": "incomparable",
                 "reason": "Invalid baseline JSON.",
