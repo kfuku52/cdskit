@@ -89,11 +89,12 @@ def test_text_setup_error_closes_source(tmp_path, monkeypatch, compress):
 @pytest.mark.parametrize(
     ("codec", "tail", "error", "message"),
     [
-        (gzip, gzip.compress(b"next")[:-1], EOFError, "Truncated gzip"),
+        (gzip, gzip.compress(b"next", mtime=0)[:-1], EOFError, "Truncated gzip"),
         (gzip, b"junk", gzip.BadGzipFile, "Invalid gzip"),
         (bz2, bz2.compress(b"next")[:-1], EOFError, "Truncated bzip2"),
         (bz2, b"junk", OSError, "Invalid bzip2"),
     ],
+    ids=["gzip-truncated", "gzip-invalid", "bzip2-truncated", "bzip2-invalid"],
 )
 def test_seek_reports_bad_member(tmp_path, codec, tail, error, message):
     path = tmp_path / "broken"
