@@ -47,3 +47,45 @@ dropped ID and reason. Removing all columns or all requested rows fails.
 Both are one-based, measured in bases for codon input. The final position is
 blank for removed columns. The existing `--log` describes only the gap filter.
 Named reports require single-alignment mode.
+
+## Example of trimming a whole codon
+
+At base 6, one of two sequences has `N`. The missing fraction equals the
+cutoff of 0.5, so `gappy` removes bases 4–6 from both sequences.
+
+```sh
+cat > codons.fa <<'EOF'
+>A
+ATGGCTAAA
+>B
+ATGGCNAAG
+EOF
+cdskit trim --seq_type codon --mode gappy --gaps 0.5 -s codons.fa \
+  -o trimmed.fa --log sites.log --column_map columns.tsv
+```
+
+The resulting `trimmed.fa` contains both flanking codons.
+
+```fasta
+>A
+ATGAAA
+>B
+ATGAAG
+```
+
+Lines 4–6 of `sites.log` show why even the two fully observed bases disappear.
+
+```text
+4 trim constant 0.0
+5 trim constant 0.0
+6 trim other 0.5
+```
+
+In `columns.tsv`, bases 4–6 have a blank `final_position`. The last three
+rows map each remaining `original_position` to its new `final_position`.
+
+```text
+7	4
+8	5
+9	6
+```

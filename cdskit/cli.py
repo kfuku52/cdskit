@@ -220,45 +220,87 @@ p_align = subparsers.add_parser(
 p_align.add_argument(
     "--mask_codons",
     action="store_true",
-    help="Mask ambiguous and stop codons before alignment and projection.",
+    help="With --seq_type codon, replace partial gaps and codons translating to X or * "
+    "with NNN before removing whole gap triplets.",
 )
 p_align.add_argument(
-    "--strategy", choices=("standard", "query_backbone"), default="standard"
+    "--strategy",
+    choices=("standard", "query_backbone"),
+    default="standard",
+    help="standard aligns all sequences with MAFFT --auto. query_backbone requires "
+    "either --query_file or --backbone_file and adds remaining sequences as fragments. "
+    "Both require FASTA and align codons as proteins.",
 )
 p_align.add_argument(
-    "--query_file", help="Reference sequences with the same sequence type as the input."
+    "--query_file",
+    help="Reference FASTA for domain-guided backbone selection. References matching "
+    "input IDs and residues enter the backbone first.",
 )
 p_align.add_argument(
     "--query_type",
     choices=("dna", "codon", "aa"),
-    help="By default the input sequence type. AA can also guide codon alignments.",
+    help="Sequence type of --query_file. Omit to use --seq_type. The only override "
+    "is aa for codon input.",
 )
 p_align.add_argument(
-    "--query_aa_file", help="Precomputed translation of the reference CDS."
+    "--query_aa_file",
+    help="Translation FASTA for a codon --query_file. IDs and translations must "
+    "match the references, allowing X at masked sites.",
 )
 p_align.add_argument(
-    "--backbone_file", help="Prealigned representative FASTA (AA for codon mode)."
-)
-p_align.add_argument("--backbone_size", type=int, default=100)
-p_align.add_argument(
-    "--rpsblast_tsv", help="Precomputed domain hits with explicit no-hit rows."
+    "--backbone_file",
+    help="Reuse an aligned FASTA matching input IDs and residues (proteins for codon "
+    "input). Omit --query_file, --rpsblast_tsv, --species_tsv and --priority_tsv.",
 )
 p_align.add_argument(
-    "--domain_manifest", help="Sequence and search identity from cdskit rpsblast."
+    "--backbone_size",
+    type=int,
+    default=100,
+    help="Maximum representatives selected with --query_file. Must be at least 2 "
+    "and large enough for all matching references.",
 )
-p_align.add_argument("--search_missing_domains", action="store_true")
+p_align.add_argument(
+    "--rpsblast_tsv",
+    help="Reuse cdskit rpsblast hits and explicit no-hit rows. Without a table, "
+    "selection with --query_file searches all input and reference sequences.",
+)
+p_align.add_argument(
+    "--domain_manifest",
+    help="Verify the input sequences, domain table and search settings against "
+    "the cdskit rpsblast JSON manifest. Requires --rpsblast_tsv.",
+)
+p_align.add_argument(
+    "--search_missing_domains",
+    action="store_true",
+    help="Search for sequences missing from --rpsblast_tsv. With a version 1 "
+    "manifest, an incomplete table triggers a full search.",
+)
 p_align.add_argument(
     "--search_translated",
     action="store_true",
-    help="Use rpstblastn for DNA domain evidence.",
+    help="Use rpstblastn for DNA domain searches. DNA input with --query_file "
+    "requires this flag or --rpsblast_tsv.",
 )
-p_align.add_argument("--species_tsv", help="Optional gene_id and species columns.")
+p_align.add_argument(
+    "--species_tsv",
+    help="Use gene_id and species columns to select representatives of distinct "
+    "species first.",
+)
 p_align.add_argument(
     "--priority_tsv",
-    help="Optional gene_id and integer priority columns. Lower sorts first.",
+    help="TSV with gene_id and integer priority columns. Rank by priority (lower "
+    "first), then domain coverage. Unlisted IDs have priority 1.",
 )
-p_align.add_argument("--backbone_report", help="Representative selection TSV.")
-p_align.add_argument("--column_map", help="One-based final-to-backbone column map.")
+p_align.add_argument(
+    "--backbone_report",
+    help="With query_backbone, write a TSV of selection ranks, reasons and domain "
+    "coverage for each input ID.",
+)
+p_align.add_argument(
+    "--column_map",
+    help="With query_backbone, map one-based final columns to backbone columns in "
+    "a TSV. Insertions have a blank backbone field. Codon alignments use protein positions.",
+)
 p_align.set_defaults(
     handler=lazy_command(
         command="align", module_name="cdskit.align", function_name="align_main"
@@ -1637,40 +1679,60 @@ p_trim = subparsers.add_parser(
 p_trim.add_argument(
     "--min_codon_count",
     type=int,
-    help="Apply hammer occupancy and gap-only relaxation after gap trimming.",
+    help="Minimum count of nonmissing translations per codon after gappy or smart-gap "
+    "trimming (positive integer, codon input only). As in hammer, the threshold "
+    "can fall to avoid gap-only rows.",
 )
 p_trim.add_argument(
     "--drop_empty_rows",
     action="store_true",
-    help="Remove unusable protein rows or all NX-? codon rows after trimming.",
+    help="After trimming, keep protein rows with at least one standard amino acid, "
+    "B, Z or J. Drop codon rows containing only N, X, - or ?.",
 )
 p_trim.add_argument(
     "--excluded_rows",
-    help="Write IDs and reasons for rows removed by --drop_empty_rows.",
+    help="Write removed IDs and reasons to a named TSV file. Requires --drop_empty_rows.",
 )
 p_trim.add_argument(
     "--column_map",
-    help="Write original and final one-based positions for every input column.",
+    help="Write one-based input and final positions to a named TSV file (base "
+    "positions for codons). Trimmed columns have a blank final position.",
 )
 p_trim.add_argument(
-    "--mode", choices=("gappy", "smart-gap", "automated1"), default="gappy"
+    "--mode",
+    choices=("gappy", "smart-gap", "automated1"),
+    default="gappy",
+    help="gappy uses --gaps. smart-gap estimates the cutoff from the alignment. "
+    "automated1 uses protein gaps alone or with conservation and block filtering, "
+    "and drops all-gap rows.",
 )
-p_trim.add_argument("--seq_type", choices=("aa", "codon"), required=True)
+p_trim.add_argument(
+    "--seq_type",
+    choices=("aa", "codon"),
+    required=True,
+    help="Equal-length FASTA rows of proteins (aa) or in-frame CDS (codon). For "
+    "codon input, alignment width must be divisible by three and gap filters "
+    "remove whole codons.",
+)
 p_trim.add_argument(
     "--gaps",
     type=finite_float,
     default=0.90,
-    help="Remove sites at or above this missing fraction in gappy mode (default 0.90).",
+    help="In gappy mode, remove sites at or above this missing fraction (0 to 1 inclusive).",
 )
 p_trim.add_argument(
-    "--log", metavar="PATH", help="Write site decisions for gappy or smart-gap."
+    "--log",
+    metavar="PATH",
+    help="Write per-site keep/trim decisions to a named file for gappy or smart-gap, "
+    "before applying --min_codon_count.",
 )
 p_trim.add_argument(
     "--pair",
     action="append",
     nargs=2,
     metavar=("INPUT", "OUTPUT"),
-    help="Process several files together. Repeat once per alignment instead of -s and -o.",
+    help="Repeat for each pair of named files. Omit -s, -o, --log, --column_map "
+    "and --excluded_rows.",
 )
 p_trim.set_defaults(
     handler=lazy_command(
@@ -1906,17 +1968,23 @@ p_concat = subparsers.add_parser(
     parents=[p_version],
 )
 p_concat.add_argument(
-    "--taxa_tsv", required=True, help="Ordered TSV with taxon IDs in the taxon column"
+    "--taxa_tsv",
+    required=True,
+    help="TSV with a taxon column of unique FASTA IDs (first header word) in "
+    "matrix row order. Unlisted IDs cause an error. Missing records are filled with gaps.",
 )
 p_concat.add_argument(
     "--genes_tsv",
     required=True,
-    help="Ordered gene/alignment TSV with optional backtrim_json paths",
+    help="TSV with gene (unique name) and alignment (codon FASTA) columns in locus "
+    "order. Relative alignment and optional backtrim_json paths resolve from this "
+    "TSV's directory. Gaps must span whole codons.",
 )
 p_concat.add_argument(
     "--out_dir",
     required=True,
-    help="New directory for the matrix, gene partitions, coverage and site map",
+    help="Create a directory for alignment.fa, partitions.txt, partitions.tsv, "
+    "coverage.tsv and sites.tsv. The directory must not already exist.",
 )
 p_concat.set_defaults(
     handler=lazy_command(
