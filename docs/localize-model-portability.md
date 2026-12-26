@@ -8,6 +8,11 @@ For an existing artifact containing a mutable reference, recover the original
 training encoder SHA before re-exporting it. Resolving the current branch does
 not establish which weights were used for training.
 
+In Python, `load_localize_model` allows legacy pickle fallback only when
+`allow_unsafe` is the boolean `True`. Strings such as `"false"` or `"yes"` and
+integers such as `1` leave it disabled. JSON and weights-only loads need no
+opt-in. The loader emits a `RuntimeWarning` before each legacy read.
+
 The `targeting5-perox-deeploc21-et-v1` v1 artifact contains Cython loss globals
 under the short module name `_loss`. The trusted-pickle reader resolves its
 four known binomial/multinomial class and reconstruction names to
@@ -35,5 +40,5 @@ inputs, comparison script and results.
 
 This is a verified compatibility case for these artifacts, not general support
 for arbitrary cross-version sklearn pickles. The sklearn version warnings
-remain visible. Safe loading and the existing trusted-loading opt-in are
-unchanged; no dependency upper bound or model retraining is introduced.
+remain visible. This compatibility path requires no dependency upper bound or
+model retraining.

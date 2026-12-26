@@ -3158,6 +3158,16 @@ def save_localize_model(model, path):
     raise ValueError("Unsupported model_type: {}".format(model_type))
 
 
+def _require_legacy_model_opt_in(allow_unsafe, error_message):
+    if allow_unsafe is not True:
+        raise ValueError(error_message) from None
+    warnings.warn(
+        "Loading a trusted legacy model with pickle deserialization enabled.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
 def _read_localize_payload(stream, allow_unsafe=False):
     model = None
     json_error = None
@@ -3175,22 +3185,17 @@ def _read_localize_payload(stream, allow_unsafe=False):
                 stream.seek(0)
                 payload = torch.load(stream, map_location="cpu", weights_only=True)
             except TypeError:
-                if not allow_unsafe:
-                    raise ValueError(
-                        "This PyTorch version cannot perform safe model loading."
-                    ) from None
+                _require_legacy_model_opt_in(
+                    allow_unsafe,
+                    "This PyTorch version cannot perform safe model loading.",
+                )
                 stream.seek(0)
                 payload = torch.load(stream, map_location="cpu")
             except Exception:
-                if not allow_unsafe:
-                    raise ValueError(
-                        "Model requires unsafe pickle deserialization. "
-                        "Use --allow_unsafe_model yes only for a trusted legacy model."
-                    ) from None
-                warnings.warn(
-                    "Loading a trusted legacy model with pickle deserialization enabled.",
-                    RuntimeWarning,
-                    stacklevel=2,
+                _require_legacy_model_opt_in(
+                    allow_unsafe,
+                    "Model requires unsafe pickle deserialization. "
+                    "Use --allow_unsafe_model yes only for a trusted legacy model.",
                 )
                 from cdskit import localize_pickle
 

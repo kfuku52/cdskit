@@ -744,7 +744,8 @@ class TestLocalizeMain:
             threads=1,
             allow_unsafe_model=True,
         )
-        localize_main(args)
+        with pytest.warns(RuntimeWarning, match="Loading a trusted legacy model"):
+            localize_main(args)
 
         with open(output_path, "r", encoding="utf-8") as inp:
             out_rows = list(csv.DictReader(inp, delimiter="\t"))
