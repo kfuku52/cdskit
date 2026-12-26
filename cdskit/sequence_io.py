@@ -7,14 +7,12 @@ import zlib
 from pathlib import Path
 
 
-class _CompressedReader(io.RawIOBase):
-    """Report decompression errors at the input boundary, before parsing."""
+class _Reader(io.RawIOBase):
+    """Own the input file, including when gzip does not close its fileobj."""
 
-    def __init__(self, path, suffix):
-        self.name = str(path)
-        self._file = gzip.GzipFile(path, "rb") if suffix == ".gz" else path.open("rb")
-        self._decoder = bz2.BZ2Decompressor() if suffix == ".bz2" else None
-        self._position = 0
+    def __init__(self, source):
+        self._file = source
+        self.name = source.name
 
     def close(self):
         self._file.close()
@@ -29,9 +27,90 @@ class _CompressedReader(io.RawIOBase):
     def seekable(self):
         return self._file.seekable()
 
+    def readinto(self, buffer):
+        if not buffer:
+            return 0
+        chunk = self.read1(len(buffer))
+        buffer[: len(chunk)] = chunk
+        return len(chunk)
+
+    def read1(self, size):
+        return self._file.read1(size)
+
+
+class _PipeReader(_Reader):
+    """Complete a split signature if needed, then replay the probe once."""
+
+    def __init__(self, source, magic):
+        super().__init__(source)
+        self._eof = not magic
+        self.prefix = b""
+        while not self._eof and magic in (b"\x1f", b"B", b"BZ"):
+            magic += self.read1(3 - len(magic))
+        self.prefix = magic
+
+    def read1(self, size):
+        if self.prefix:
+            chunk, self.prefix = self.prefix[:size], self.prefix[size:]
+            return chunk
+        if self._eof:
+            return b""
+        data = super().read1(size)
+        self._eof = not data
+        return data
+
+
+class _GzipReader(_Reader):
+    """Include the input path in gzip read and seek failures."""
+
+    def __init__(self, source):
+        super().__init__(source)
+        self._gzip = gzip.GzipFile(fileobj=source, mode="rb")
+
+    def close(self):
+        try:
+            if hasattr(self, "_gzip"):
+                self._gzip.close()
+        finally:
+            super().close()
+
+    def _gzip_call(self, method, *args):
+        try:
+            return method(*args)
+        except EOFError as exc:
+            raise EOFError(f"Truncated gzip input {self.name}: {exc}") from exc
+        except (gzip.BadGzipFile, zlib.error) as exc:
+            raise type(exc)(f"Invalid gzip input {self.name}: {exc}") from exc
+
     def seek(self, offset, whence=io.SEEK_SET):
-        if self._decoder is None:
-            return self._file.seek(offset, whence)
+        return self._gzip_call(self._gzip.seek, offset, whence)
+
+    def read1(self, size):
+        # readinto1() can buffer more than read1() on Python 3.14.
+        return self._gzip_call(self._gzip.read1, size)
+
+
+class _MemberReader(_Reader):
+    """Decode all bzip2 members strictly, and gzip pipes without read-ahead."""
+
+    def __init__(self, source, suffix):
+        super().__init__(source)
+        self._gzip = suffix == ".gz"
+        self._codec = "gzip" if self._gzip else "bzip2"
+        self._decoder = self._new_decoder()
+        self._pending = None
+        self._position = 0
+
+    def _new_decoder(self):
+        if self._gzip:
+            # GzipFile can block on a pipe while holding a complete next member.
+            return zlib.decompressobj(16 + zlib.MAX_WBITS)
+        # BZ2File silently ignores a corrupt member after a valid one.
+        return bz2.BZ2Decompressor()
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        if not self.seekable():
+            raise io.UnsupportedOperation("not seekable")
         # As with BZ2File, seek by replaying the stream from a known position.
         if whence == io.SEEK_END:
             while self.read(io.DEFAULT_BUFFER_SIZE):
@@ -42,76 +121,111 @@ class _CompressedReader(io.RawIOBase):
             raise ValueError("Invalid seek origin")
         if offset < self._position:
             self._file.seek(0)
-            self._decoder = bz2.BZ2Decompressor()
+            self._decoder = self._new_decoder()
+            self._pending = None
             self._position = 0
         while self._position < offset:
             if not self.read(min(io.DEFAULT_BUFFER_SIZE, offset - self._position)):
                 break
         return self._position
 
-    def readinto(self, buffer):
-        if self._decoder is None:
-            try:
-                return self._file.readinto(buffer)
-            except EOFError as exc:
-                raise EOFError(f"Truncated gzip input {self.name}: {exc}") from exc
-            except (gzip.BadGzipFile, zlib.error) as exc:
-                raise type(exc)(f"Invalid gzip input {self.name}: {exc}") from exc
+    def _next_input(self, full):
+        # None requests more bytes. b"" drains output still held by the decoder.
+        if self._decoder.eof:
+            return self._decoder.unused_data or None
+        if self._gzip:
+            return self._decoder.unconsumed_tail or (b"" if full else None)
+        return None if self._decoder.needs_input else b""
 
-        # BZ2File silently discards a corrupt member after a valid one as
-        # trailing junk. Require each member to finish before reporting EOF.
-        while buffer:
-            data = b""
+    def read1(self, size):
+        while True:
+            data = self._pending
+            if data is None:
+                data = self._file.read1(io.DEFAULT_BUFFER_SIZE)
+                if not data:
+                    if self._decoder.eof:
+                        return b""
+                    raise EOFError(f"Truncated {self._codec} input {self.name}")
             if self._decoder.eof:
-                data = self._decoder.unused_data or self._file.read(
-                    io.DEFAULT_BUFFER_SIZE
-                )
-                if not data:
-                    return 0
-                self._decoder = bz2.BZ2Decompressor()
-            elif self._decoder.needs_input:
-                data = self._file.read(io.DEFAULT_BUFFER_SIZE)
-                if not data:
-                    raise EOFError(f"Truncated bzip2 input {self.name}")
+                if self._gzip:
+                    # gzip permits zero padding between members and at EOF.
+                    data = data.lstrip(b"\0")
+                    if not data:
+                        self._pending = None
+                        continue
+                self._decoder = self._new_decoder()
             try:
-                chunk = self._decoder.decompress(data, max_length=len(buffer))
+                chunk = self._decoder.decompress(data, size)
+            except zlib.error as exc:
+                raise gzip.BadGzipFile(
+                    f"Invalid gzip input {self.name}: {exc}"
+                ) from exc
             except OSError as exc:
                 raise OSError(f"Invalid bzip2 input {self.name}: {exc}") from exc
+            self._pending = self._next_input(len(chunk) == size)
             if chunk:
-                buffer[: len(chunk)] = chunk
                 self._position += len(chunk)
-                return len(chunk)
-        return 0
+                return chunk
+
+
+class _TextReader(io.TextIOWrapper):
+    """Expose the requested mode just as open() does for plain text."""
+
+    def __init__(self, source, mode, **options):
+        super().__init__(source, **options)
+        self.mode: str = mode
+
+
+def _input_suffix(path, magic):
+    if magic.startswith(b"\x1f\x8b"):
+        return ".gz"
+    if magic == b"BZh":
+        return ".bz2"
+    suffix = path.suffix.lower()
+    if suffix == ".gz" and not magic:
+        # gzip accepts zero bytes as EOF, even though there is no member.
+        raise gzip.BadGzipFile(f"Empty gzip input {path}")
+    return suffix
+
+
+def _input_buffer(path, source):
+    # read1() won't wait for three bytes on a pipe or prefetch plain text
+    # beyond the probe, which would change UTF-8 error positions after seek.
+    magic = source.read1(3)
+    seekable = source.seekable()
+    if seekable:
+        source.seek(0)
+    else:
+        source = _PipeReader(source, magic)
+        magic = source.prefix
+
+    suffix = _input_suffix(path, magic)
+    if suffix == ".gz" and seekable:
+        source = _GzipReader(source)
+    elif suffix in (".gz", ".bz2"):
+        source = _MemberReader(source, suffix)
+    elif seekable:
+        return source
+    return io.BufferedReader(source)
 
 
 def open_text(path, mode="rt", errors="strict", *, newline=None, encoding="utf-8"):
     path = Path(path)
+    options = dict(encoding=encoding, errors=errors, newline=newline)
+    if mode in ("r", "rt"):
+        source = path.open("rb")
+        try:
+            source = _input_buffer(path, source)
+            return _TextReader(source, mode, **options)
+        except BaseException:
+            source.close()
+            raise
+
     suffix = path.suffix.lower()
     if mode.startswith("r"):
         with path.open("rb") as probe:
-            magic = probe.read(3)
-        if magic.startswith(b"\x1f\x8b"):
-            suffix = ".gz"
-        elif magic == b"BZh":
-            suffix = ".bz2"
-        if suffix == ".gz" and not magic:
-            # gzip accepts zero bytes as EOF, even though there is no member.
-            raise gzip.BadGzipFile(f"Empty gzip input {path}")
-        if mode == "rt" and suffix in (".gz", ".bz2"):
-            return io.TextIOWrapper(
-                io.BufferedReader(_CompressedReader(path, suffix)),
-                encoding=encoding,
-                errors=errors,
-                newline=newline,
-            )
+            suffix = _input_suffix(path, probe.read(3))
     opener = gzip.open if suffix == ".gz" else bz2.open if suffix == ".bz2" else open
     if opener is gzip.open and mode.startswith("w"):
-        return gzip.open(
-            path,
-            mode,
-            compresslevel=1,
-            encoding=encoding,
-            errors=errors,
-            newline=newline,
-        )
-    return opener(path, mode, encoding=encoding, errors=errors, newline=newline)
+        return gzip.open(path, mode, compresslevel=1, **options)
+    return opener(path, mode, **options)
