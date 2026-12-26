@@ -82,6 +82,7 @@ DEFAULT_MAX_SEQUENCE_RECORDS = 1_000_000
 DEFAULT_MAX_SEQUENCE_RESIDUES = 1_000_000_000
 DEFAULT_MAX_SEQUENCE_ID_LENGTH = 4096
 DEFAULT_MAX_REGEX_LENGTH = 512
+_FASTA_FORMATS = ("fasta", "fasta-2line")
 QUALITY_REQUIRED_FORMATS = frozenset(
     {
         "fastq",
@@ -245,7 +246,7 @@ def _seq_iterator(source: Any, seqformat: str) -> Iterator[SeqRecord]:
     # Probe regular FASTA files even without a compression suffix. Leave
     # caller-owned streams and uncompressed binary formats to SeqIO.
     if _compressed(source) or (
-        seqformat == "fasta"
+        seqformat in _FASTA_FORMATS
         and isinstance(source, (str, os.PathLike))
         and os.path.isfile(source)
     ):
@@ -257,7 +258,7 @@ def _seq_iterator(source: Any, seqformat: str) -> Iterator[SeqRecord]:
 
 def _write_named(records: Iterable[SeqRecord], path: str, seqformat: str) -> None:
     with atomic_output_path(path) as tmp:
-        if _compressed(path):
+        if _compressed(path) or seqformat in _FASTA_FORMATS:
             with open_text(tmp, "wt") as stream:
                 Bio.SeqIO.write(records, stream, seqformat)
         else:
@@ -407,7 +408,7 @@ def write_transformed_seqs(
 ) -> None:
     """Apply a one-to-one transform lazily for simple named outputs."""
     projected = (transform(record) for record in records)
-    if outfile == "-" or outseqformat not in ("fasta", "fasta-2line", "tab"):
+    if outfile == "-" or outseqformat not in (*_FASTA_FORMATS, "tab"):
         write_seqs(list(projected), outfile, outseqformat)
         return
     sys.stderr.write(f"Number of output sequences: {len(records):,}\n")

@@ -4,6 +4,7 @@ Tests for cdskit/util.py utility functions.
 
 import bz2
 import gzip
+import os
 
 import pytest
 import numpy as np
@@ -155,23 +156,91 @@ class TestReadItemPerLineFile:
 class TestWriteSeqs:
     """Tests for write_seqs function."""
 
-    def test_failed_write_preserves_existing_output(self, temp_dir, monkeypatch):
+    @pytest.mark.parametrize("seqformat", ["fasta", "fasta-2line"])
+    @pytest.mark.parametrize("transformed", [False, True])
+    @pytest.mark.parametrize(
+        ("suffix", "decompress"),
+        [("", bytes), (".gz", gzip.decompress), (".bz2", bz2.decompress)],
+        ids=["plain", "gzip", "bzip2"],
+    )
+    def test_named_fasta_utf8_roundtrip(
+        self, tmp_path, monkeypatch, seqformat, transformed, suffix, decompress
+    ):
+        # Simulate an ASCII locale for text files opened without an encoding.
+        real_open = open
+
+        def ascii_open(file, mode="r", *args, **kwargs):
+            if mode in ("r", "rt", "w", "wt"):
+                kwargs.setdefault("encoding", "ascii")
+            return real_open(file, mode, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.open", ascii_open)
+        path = tmp_path / f"output.fa{suffix}"
+        first_line = "ATG" * 20
+        records = [
+            SeqRecord(Seq(first_line + "cTa"), id="猫", description="猫 café"),
+            SeqRecord(Seq("G-T"), id="dog", description=""),
+        ]
+        if transformed:
+            util.write_transformed_seqs(records, SeqRecord.upper, str(path), seqformat)
+        else:
+            util.write_seqs(records, path, seqformat)
+
+        wrap = "\n" if seqformat == "fasta" else ""
+        tail = "CTA" if transformed else "cTa"
+        expected = f">猫 café\n{first_line}{wrap}{tail}\n>dog\nG-T\n"
+        expected_bytes = expected.replace("\n", os.linesep).encode("utf-8")
+        assert decompress(path.read_bytes()) == expected_bytes
+
+        expected_records = [("猫", first_line + tail), ("dog", "G-T")]
+        parsed = util.read_seqs(path, seqformat)
+        assert [(r.id, str(r.seq)) for r in parsed] == expected_records
+
+        chunks = util.iter_seq_chunks(str(path), seqformat, max_chunk_records=1)
+        assert [[(r.id, str(r.seq)) for r in chunk] for chunk in chunks] == [
+            [record] for record in expected_records
+        ]
+
+    @pytest.mark.parametrize("seqformat", ["fasta", "fasta-2line"])
+    def test_failed_write_preserves_existing_output(
+        self, temp_dir, monkeypatch, seqformat
+    ):
         fasta_path = temp_dir / "output.fasta"
-        fasta_path.write_text("sentinel\n", encoding="utf-8")
+        fasta_path.write_bytes(b"sentinel\r\n")
         records = [SeqRecord(Seq("ATGAAATGA"), id="seq1", description="")]
 
-        def fail_after_partial_write(records, path, seqformat):
+        def fail_after_partial_write(records, stream, seqformat):
             del records, seqformat
-            with open(path, "w", encoding="utf-8") as output:
-                output.write(">partial\nATG\n")
+            stream.write(">partial\nATG\n")
             raise RuntimeError("simulated writer failure")
 
         monkeypatch.setattr(util.Bio.SeqIO, "write", fail_after_partial_write)
 
         with pytest.raises(RuntimeError, match="simulated writer failure"):
-            util.write_seqs(records, str(fasta_path), "fasta")
+            util.write_seqs(records, str(fasta_path), seqformat)
 
-        assert fasta_path.read_text(encoding="utf-8") == "sentinel\n"
+        assert fasta_path.read_bytes() == b"sentinel\r\n"
+        assert list(temp_dir.iterdir()) == [fasta_path]
+
+    @pytest.mark.parametrize("seqformat", ["fasta", "fasta-2line"])
+    def test_late_transform_rolls_back(self, tmp_path, seqformat):
+        path = tmp_path / "output.fa"
+        path.write_bytes(b"original\r\n")
+        records = [
+            SeqRecord(Seq("ATG"), id="猫", description=""),
+            SeqRecord(Seq("TGA"), id="bad", description=""),
+        ]
+
+        def transform(record):
+            if record.id == "bad":
+                raise ValueError("late transform failure")
+            return record
+
+        with pytest.raises(ValueError, match="late transform failure"):
+            util.write_transformed_seqs(records, transform, str(path), seqformat)
+
+        assert path.read_bytes() == b"original\r\n"
+        assert list(tmp_path.iterdir()) == [path]
 
 
 class TestStopIfNotMultipleOfThree:
