@@ -1,5 +1,7 @@
 """Compact alignment scoring preserves weighted columns and exact ties."""
 
+from collections import Counter
+from itertools import combinations
 import random
 
 import numpy as np
@@ -152,6 +154,35 @@ def test_compact_exact_matches_brute_force_with_sparse_sequence_indices():
         support_counts=support,
         num_sequences=kwargs["num_sequences"],
     ) == _brute(kwargs)
+
+
+@pytest.mark.parametrize(
+    "protected,budget", [([], 0), ([], 1), ([], 2), ([0], 2), ([2], 3), ([], None)]
+)
+def test_branch_and_bound_matches_enumerated_columns(protected, budget):
+    active = [0, 1, 2, 3, 64, 65]
+    # Dropping row 0 or either pair yields area 20. With 0 protected,
+    # keeping [1, 64] wins the tie against [2, 3] despite its larger mask.
+    gaps = [{1, 64}] * 5 + [{2, 3}] * 5 + [{0}] * 4 + [{0, 1, 64}, {0, 2, 3}]
+    feasible = []
+    for size in range(1, len(active) + 1):
+        if budget is not None and len(active) - size > budget:
+            continue
+        for kept in combinations(active, size):
+            if not set(protected).issubset(kept):
+                continue
+            complete = sum(missing.isdisjoint(kept) for missing in gaps)
+            feasible.append((size * complete, size, list(kept), complete))
+    expected = min(feasible, key=lambda item: (-item[0], -item[1], item[2]))
+
+    counts = Counter(sum(1 << i for i in active if i not in gap) for gap in gaps)
+    result = mx._solve_branch_and_bound(counts, active, protected, budget)
+    assert (
+        result["area"],
+        result["num_kept"],
+        result["kept_indices"],
+        result["complete_codon_columns"],
+    ) == expected
 
 
 def test_greedy_index_matches_direct_weighted_counts_across_row_groups():
