@@ -2,7 +2,10 @@
 Tests for cdskit validate command.
 """
 
+import gzip
+from io import StringIO
 import json
+import sys
 
 import Bio.SeqIO
 from Bio.Seq import Seq
@@ -186,3 +189,40 @@ def test_strict_validation_rejects_quality_report(tmp_path):
         == 1
     )
     assert report.read_text() == "previous report\n"
+
+
+def test_strict_compressed_alphabet_error_spans_records(tmp_path, capsys):
+    from cdskit.cli import main
+
+    source = tmp_path / "wrapped.fa.gz"
+    text = ">ok\nATG\n\n>  遺伝子\tdescription\na t\n\nx ω\n>later\n$Ω\n"
+    source.write_bytes(gzip.compress(text.encode()))
+    assert main(["validate", "--profile", "codon", "--seq_file", str(source)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert (
+        f"FASTA contains characters outside the codon alphabet: $XΩ ({source}), "
+        "record '遺伝子' at line 7\n"
+    ) in captured.err
+
+
+def test_strict_and_quality_wrapped_stdin(monkeypatch, capsys):
+    from cdskit.cli import main
+
+    text = ">ok\nATG\n" + "\n" * 1000 + ">short description\na\nt\n"
+    command = ["validate", "--seq_file", "-"]
+    stream = StringIO(text)
+    monkeypatch.setattr(sys, "stdin", stream)
+    assert main([*command, "--profile", "codon"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and not stream.closed
+    assert (
+        "Codon FASTA is not an alignment: <stream>, "
+        "record 'short' at header line 1003 has length 2, expected 3"
+    ) in captured.err
+
+    monkeypatch.setattr(sys, "stdin", StringIO(text))
+    assert main(command) == 0
+    summary = capsys.readouterr().out
+    assert "aligned\tFalse\n" in summary
+    assert "non_triplet_ids\tshort\n" in summary
