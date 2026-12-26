@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Any
 
 
 MODULE_FLOORS = {
@@ -17,28 +16,59 @@ MODULE_FLOORS = {
 }
 
 
-def validate_coverage(payload: dict[str, Any]) -> list[str]:
+def _parse_percent(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        percent = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return percent if 0 <= percent <= 100 else None
+
+
+def validate_coverage(payload: object) -> list[str]:
+    if not isinstance(payload, dict):
+        return ["coverage report must be a JSON object"]
+    files = payload.get("files")
+    if not isinstance(files, dict):
+        return ["coverage report must contain a 'files' object"]
+
     failures: list[str] = []
-    files = payload.get("files", {})
     for filename, floor in MODULE_FLOORS.items():
-        summary = files.get(filename, {}).get("summary")
-        if not isinstance(summary, dict):
-            failures.append(f"{filename}: missing from coverage report")
+        module = files.get(filename)
+        if not isinstance(module, dict):
+            failures.append(f"{filename}: missing or invalid coverage entry")
             continue
-        observed = float(summary.get("percent_covered", 0.0))
-        if observed < floor:
+        summary = module.get("summary")
+        if not isinstance(summary, dict):
+            failures.append(f"{filename}: missing or invalid summary")
+            continue
+        observed = _parse_percent(summary.get("percent_covered"))
+        if observed is None:
             failures.append(
-                f"{filename}: {observed:.1f}% is below the {floor:.1f}% floor"
+                f"{filename}: missing or invalid percent_covered (expected 0 to 100)"
             )
+        elif observed < floor:
+            measured = f"{observed:.1f}"
+            threshold = f"{floor:.1f}"
+            if measured == threshold:
+                measured = str(observed)
+            failures.append(f"{filename}: {measured}% is below the {threshold}% floor")
     return failures
 
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     report_path = Path(args[0] if args else "coverage.json")
-    with report_path.open(encoding="utf-8") as handle:
-        payload = json.load(handle)
-    failures = validate_coverage(payload)
+    try:
+        with report_path.open(encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except OSError as exc:
+        failures = [str(exc)]
+    except (ValueError, RecursionError) as exc:
+        failures = [f"{report_path}: invalid JSON: {exc}"]
+    else:
+        failures = validate_coverage(payload)
     if failures:
         print("Critical coverage checks failed:", file=sys.stderr)
         for failure in failures:
