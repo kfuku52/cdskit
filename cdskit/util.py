@@ -6,9 +6,9 @@ from collections import Counter
 from copy import deepcopy
 import re
 import sys
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from operator import itemgetter
 from typing import IO, Any, TypeVar
 
@@ -242,16 +242,47 @@ def _compressed(path: Any) -> bool:
     )
 
 
-def _seq_iterator(source: Any, seqformat: str) -> Iterator[SeqRecord]:
+class _UnreadablePath:
+    """Let SeqIO validate the format before reporting a failed open."""
+
+    def __init__(self, error: OSError | ValueError) -> None:
+        self.error = error
+
+    def __fspath__(self) -> str:
+        raise self.error
+
+
+@contextmanager
+def _open_seq_parser(source: Any, seqformat: str) -> Iterator[Iterator[SeqRecord]]:
     # Let open_text detect compression on FASTA paths, including pipes.
-    # Leave caller-owned streams and uncompressed binary formats to SeqIO.
     if _compressed(source) or (
         seqformat in _FASTA_FORMATS and isinstance(source, (str, os.PathLike))
     ):
         with open_text(source) as stream:
-            yield from Bio.SeqIO.parse(stream, seqformat)
-    else:
-        yield from Bio.SeqIO.parse(source, seqformat)
+            yield Bio.SeqIO.parse(stream, seqformat)
+        return
+    if not isinstance(source, (str, bytes, os.PathLike)):
+        yield Bio.SeqIO.parse(source, seqformat)
+        return
+
+    # Own the file even if parser construction fails or the iterator lacks
+    # a context manager. Preserve SeqIO's format errors on unreadable paths.
+    try:
+        handle = open(source)
+    except (OSError, ValueError) as error:
+        Bio.SeqIO.parse(_UnreadablePath(error), seqformat)
+        raise
+    with handle:
+        # SeqIO checks the mode with read(0), leaving the binary buffer intact.
+        try:
+            records = Bio.SeqIO.parse(handle, seqformat)
+        except Bio.StreamModeError:
+            pass
+        else:
+            yield records
+            return
+
+        yield Bio.SeqIO.parse(handle.buffer, seqformat)
 
 
 def _write_named(records: Iterable[SeqRecord], path: str, seqformat: str) -> None:
@@ -263,8 +294,7 @@ def _write_named(records: Iterable[SeqRecord], path: str, seqformat: str) -> Non
             Bio.SeqIO.write(records, tmp, seqformat)
 
 
-def read_seqs(seqfile: Any, seqformat: str) -> list[SeqRecord]:
-    parsed = sys.stdin if seqfile == "-" else seqfile
+def _seq_iterator(source: Any, seqformat: str) -> Generator[SeqRecord, None, None]:
     max_records = int(
         os.environ.get("CDSKIT_MAX_SEQUENCE_RECORDS", DEFAULT_MAX_SEQUENCE_RECORDS)
     )
@@ -277,30 +307,40 @@ def read_seqs(seqfile: Any, seqformat: str) -> list[SeqRecord]:
             DEFAULT_MAX_SEQUENCE_ID_LENGTH,
         )
     )
-    records: list[SeqRecord] = []
+    load_bases = seqformat == "twobit" and isinstance(source, (str, bytes, os.PathLike))
     residues = 0
-    for record in _seq_iterator(parsed, seqformat):
-        if len(record.id or "") > max_id_length:
-            raise ValueError(
-                "Sequence identifier exceeds {} characters. Set "
-                "CDSKIT_MAX_SEQUENCE_ID_LENGTH to change the safety limit.".format(
-                    max_id_length
+    with _open_seq_parser(source, seqformat) as iterator:
+        for count, record in enumerate(iterator, 1):
+            if len(record.id or "") > max_id_length:
+                raise ValueError(
+                    "Sequence identifier exceeds {} characters. Set "
+                    "CDSKIT_MAX_SEQUENCE_ID_LENGTH to change the safety limit.".format(
+                        max_id_length
+                    )
                 )
-            )
-        records.append(record)
-        residues += len(record)
-        if len(records) > max_records:
-            raise ValueError(
-                "Input exceeds {} sequence records. Set CDSKIT_MAX_SEQUENCE_RECORDS to change the safety limit.".format(
-                    max_records
+            residues += len(record)
+            if count > max_records:
+                raise ValueError(
+                    "Input exceeds {} sequence records. Set CDSKIT_MAX_SEQUENCE_RECORDS to change the safety limit.".format(
+                        max_records
+                    )
                 )
-            )
-        if residues > max_residues:
-            raise ValueError(
-                "Input exceeds {:,} residues. Set CDSKIT_MAX_SEQUENCE_RESIDUES to change the safety limit.".format(
-                    max_residues
+            if residues > max_residues:
+                raise ValueError(
+                    "Input exceeds {:,} residues. Set CDSKIT_MAX_SEQUENCE_RESIDUES to change the safety limit.".format(
+                        max_residues
+                    )
                 )
-            )
+            if load_bases and record.seq is not None:
+                # Detach only accepted TwoBit sequences before closing our file.
+                record.seq = Bio.Seq.Seq(bytes(record.seq))
+            yield record
+
+
+def read_seqs(seqfile: Any, seqformat: str) -> list[SeqRecord]:
+    parsed = sys.stdin if seqfile == "-" else seqfile
+    with closing(_seq_iterator(parsed, seqformat)) as iterator:
+        records = list(iterator)
     sys.stderr.write("Number of input sequences: {:,}\n".format(len(records)))
     return records
 
@@ -313,51 +353,22 @@ def iter_seq_chunks(
 ) -> Iterator[list[SeqRecord]]:
     """Yield bounded record batches while enforcing the normal input limits."""
     parsed = sys.stdin if seqfile == "-" else seqfile
-    max_records = int(
-        os.environ.get("CDSKIT_MAX_SEQUENCE_RECORDS", DEFAULT_MAX_SEQUENCE_RECORDS)
-    )
-    max_residues = int(
-        os.environ.get("CDSKIT_MAX_SEQUENCE_RESIDUES", DEFAULT_MAX_SEQUENCE_RESIDUES)
-    )
-    max_id_length = int(
-        os.environ.get("CDSKIT_MAX_SEQUENCE_ID_LENGTH", DEFAULT_MAX_SEQUENCE_ID_LENGTH)
-    )
     chunk: list[SeqRecord] = []
     chunk_residues = 0
     total_records = 0
-    total_residues = 0
-    for record in _seq_iterator(parsed, seqformat):
-        if len(record.id or "") > max_id_length:
-            raise ValueError(
-                "Sequence identifier exceeds {} characters. Set "
-                "CDSKIT_MAX_SEQUENCE_ID_LENGTH to change the safety limit.".format(
-                    max_id_length
-                )
-            )
-        record_residues = len(record)
-        total_records += 1
-        total_residues += record_residues
-        if total_records > max_records:
-            raise ValueError(
-                "Input exceeds {} sequence records. Set CDSKIT_MAX_SEQUENCE_RECORDS to change the safety limit.".format(
-                    max_records
-                )
-            )
-        if total_residues > max_residues:
-            raise ValueError(
-                "Input exceeds {:,} residues. Set CDSKIT_MAX_SEQUENCE_RESIDUES to change the safety limit.".format(
-                    max_residues
-                )
-            )
-        if chunk and (
-            len(chunk) >= max_chunk_records
-            or chunk_residues + record_residues > max_chunk_residues
-        ):
-            yield chunk
-            chunk = []
-            chunk_residues = 0
-        chunk.append(record)
-        chunk_residues += record_residues
+    with closing(_seq_iterator(parsed, seqformat)) as iterator:
+        for record in iterator:
+            record_residues = len(record)
+            total_records += 1
+            if chunk and (
+                len(chunk) >= max_chunk_records
+                or chunk_residues + record_residues > max_chunk_residues
+            ):
+                yield chunk
+                chunk = []
+                chunk_residues = 0
+            chunk.append(record)
+            chunk_residues += record_residues
     if chunk:
         yield chunk
     sys.stderr.write("Number of input sequences: {:,}\n".format(total_records))

@@ -6,6 +6,7 @@ import bz2
 import gzip
 import io
 import os
+import struct
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,160 @@ from cdskit.sequence_io import open_text
 
 class TestReadSeqs:
     """Tests for read_seqs function."""
+
+    @pytest.fixture
+    def tracked_input(self, tmp_path, monkeypatch):
+        path = tmp_path / "input"
+        opened = []
+        real_open = open
+
+        def track_open(file, *args, **kwargs):
+            stream = real_open(file, *args, **kwargs)
+            if file in (path, str(path), os.fsencode(path)):
+                # Keep handles alive so garbage collection cannot hide a leak.
+                opened.append(stream)
+            return stream
+
+        monkeypatch.setattr("builtins.open", track_open)
+        yield path, opened
+        for stream in opened:
+            stream.close()
+
+    @pytest.mark.parametrize(
+        "seqformat", ["tab", "genbank", "phylip", "nexus", "seqxml"]
+    )
+    def test_named_input_closes_after_read(self, tracked_input, seqformat):
+        path, opened = tracked_input
+        record = SeqRecord(Seq("ACGT"), id="one", annotations={"molecule_type": "DNA"})
+        with path.open("wb" if seqformat == "seqxml" else "w") as stream:
+            Bio.SeqIO.write([record], stream, seqformat)
+
+        (result,) = util.read_seqs(path, seqformat)
+        assert (result.id, str(result.seq)) == ("one", "ACGT")
+        assert opened and all(stream.closed for stream in opened)
+
+    @pytest.mark.parametrize("filename", [str, os.fsencode])
+    def test_named_input_closes_early_without_iterator_context(
+        self, tracked_input, monkeypatch, filename
+    ):
+        path, opened = tracked_input
+        path.write_text("one\tATG\ntwo\tCCA\n", encoding="ascii")
+        parse = Bio.SeqIO.parse
+
+        def plain_iterator(source, seqformat):
+            return (record for record in parse(source, seqformat))
+
+        monkeypatch.setattr(Bio.SeqIO, "parse", plain_iterator)
+        records = util._seq_iterator(filename(path), "tab")
+        assert next(records).id == "one"
+        assert not opened[0].closed
+        records.close()
+        assert opened[0].closed
+
+    @pytest.mark.parametrize("chunked", [False, True])
+    def test_reader_closes_iterator_on_limit_or_chunk_close(
+        self, tracked_input, monkeypatch, chunked
+    ):
+        path, opened = tracked_input
+        path.write_text("one\tATG\ntwo\tCCA\n", encoding="ascii")
+        # Retain the iterator to catch cleanup that depends on finalization.
+        records = util._seq_iterator(path, "tab")
+        monkeypatch.setattr(util, "_seq_iterator", lambda *_: records)
+        if chunked:
+            chunks = util.iter_seq_chunks(path, "tab", max_chunk_records=1)
+            assert next(chunks)[0].id == "one"
+            chunks.close()
+        else:
+            monkeypatch.setenv("CDSKIT_MAX_SEQUENCE_RECORDS", "1")
+            with pytest.raises(ValueError, match="exceeds 1 sequence records"):
+                util.read_seqs(path, "tab")
+        assert opened[0].closed
+
+    @pytest.mark.parametrize(
+        ("seqformat", "data"), [("tab", b"one\tACGT\nbad line\n"), ("twobit", b"")]
+    )
+    def test_named_input_closes_on_parse_error(self, tracked_input, seqformat, data):
+        path, opened = tracked_input
+        path.write_bytes(data)
+        with path.open("rb" if seqformat == "twobit" else "r") as stream:
+            with pytest.raises(ValueError) as expected:
+                list(Bio.SeqIO.parse(stream, seqformat))
+        with pytest.raises(type(expected.value)) as caught:
+            util.read_seqs(path, seqformat)
+        assert str(caught.value) == str(expected.value)
+        assert opened and all(stream.closed for stream in opened)
+
+    @pytest.mark.parametrize("chunked", [False, True])
+    def test_named_twobit_sequence_survives_close(self, tracked_input, chunked):
+        path, opened = tracked_input
+        # One indexed sequence at byte 24, no N or mask blocks, packed ACGT.
+        path.write_bytes(
+            struct.pack(
+                ">4IB3s5IB", 0x1A412743, 0, 1, 0, 3, b"one", 24, 4, 0, 0, 0, 0x9C
+            )
+        )
+        if chunked:
+            ((result,),) = list(util.iter_seq_chunks(path, "twobit"))
+        else:
+            (result,) = util.read_seqs(path, "twobit")
+        assert opened and all(stream.closed for stream in opened)
+        assert (result.id, str(result.seq)) == ("one", "ACGT")
+
+    @pytest.mark.parametrize("reader", [util.read_seqs, util.iter_seq_chunks])
+    @pytest.mark.parametrize(
+        ("id_length", "records", "message"),
+        [
+            (1, 1, "identifier exceeds 1 characters"),
+            (3, 1, "exceeds 1 sequence records"),
+            (3, 2, "exceeds 7 residues"),
+        ],
+    )
+    def test_twobit_limits_before_loading_bases(
+        self, tracked_input, monkeypatch, reader, id_length, records, message
+    ):
+        path, opened = tracked_input
+        path.touch()
+        monkeypatch.setenv("CDSKIT_MAX_SEQUENCE_ID_LENGTH", str(id_length))
+        monkeypatch.setenv("CDSKIT_MAX_SEQUENCE_RECORDS", str(records))
+        monkeypatch.setenv("CDSKIT_MAX_SEQUENCE_RESIDUES", "7")
+
+        def parse(stream, seqformat):
+            if stream.read(0) != b"":
+                raise Bio.StreamModeError("Expected binary input")
+            # Like lazy TwoBit data, the length is known. Reading the bases fails.
+            first = SeqRecord(Seq("ACGT"), id="a")
+            second = SeqRecord(Seq(None, length=4), id="two")
+            return iter((first, second))
+
+        monkeypatch.setattr(Bio.SeqIO, "parse", parse)
+        with pytest.raises(ValueError, match=message):
+            list(reader(path, "twobit"))
+        assert opened and all(stream.closed for stream in opened)
+
+    def test_tab_stream_and_stdin_stay_open(self, monkeypatch):
+        stream = io.StringIO("one\tATG\ntwo\tCCA\n")
+        records = util._seq_iterator(stream, "tab")
+        assert next(records).id == "one"
+        records.close()
+        assert not stream.closed
+
+        stream.seek(0)
+        monkeypatch.setattr("sys.stdin", stream)
+        assert [r.id for r in util.read_seqs("-", "tab")] == ["one", "two"]
+        assert not stream.closed
+
+    def test_seqio_errors_are_preserved(self, tmp_path):
+        missing = tmp_path / "missing"
+        with pytest.raises(ValueError, match="Unknown format"):
+            util.read_seqs(missing, "unknown")
+        with pytest.raises(FileNotFoundError) as error:
+            util.read_seqs(missing, "tab")
+        assert error.value.filename == str(missing)
+
+        stream = io.StringIO()
+        with pytest.raises(Bio.StreamModeError):
+            util.read_seqs(stream, "twobit")
+        assert not stream.closed
 
     @pytest.mark.parametrize("seqformat", ["fasta", "fasta-2line"])
     @pytest.mark.parametrize(
