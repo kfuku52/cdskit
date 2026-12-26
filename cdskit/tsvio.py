@@ -7,9 +7,12 @@ import sys
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
-from typing import Any, TypeAlias
+from typing import TYPE_CHECKING, Any, TextIO, TypeAlias
 
 from cdskit.atomicio import atomic_text_writer
+
+if TYPE_CHECKING:
+    from _csv import Reader
 
 
 TSV_ENCODING = "utf-8"
@@ -54,10 +57,13 @@ def validate_fieldnames(
     return fieldnames
 
 
-def _rectangular_rows(
-    reader: Iterable[list[str]], path: Pathish, width: int
-) -> Iterator[list[str]]:
-    for line_number, values in enumerate(reader, start=2):
+def _rectangular_rows(reader: Reader, path: Pathish, width: int) -> Iterator[list[str]]:
+    while True:
+        # The previous record (including the header) may span physical lines.
+        line_number = reader.line_num + 1
+        values = next(reader, None)
+        if values is None:
+            return
         if not values:
             continue
         if len(values) != width:
@@ -112,6 +118,16 @@ def read_tsv_columns(path: Pathish, columns: Iterable[Any]) -> list[tuple[str, .
         return [tuple(row[index] for index in indices) for row in values]
 
 
+class _LFRecordWriter:
+    """Replace only the final CRLF of each complete record from csv.writer."""
+
+    def __init__(self, out: TextIO) -> None:
+        self.out = out
+
+    def write(self, record: str) -> int:
+        return self.out.write(record.removesuffix("\r\n") + TSV_LINE_TERMINATOR)
+
+
 def write_tsv(
     path: Pathish,
     rows: Iterable[TSVRow],
@@ -132,7 +148,8 @@ def write_tsv(
         )
     )
     with out_context as out:
-        writer = csv.writer(out, delimiter="\t", lineterminator=TSV_LINE_TERMINATOR)
+        # Some csv versions only quote bare CR when it is in the terminator.
+        writer = csv.writer(_LFRecordWriter(out), delimiter="\t", lineterminator="\r\n")
         writer.writerow(fieldnames)
         expected = set(fieldnames)
         for row_number, row in enumerate(rows, start=1):

@@ -22,6 +22,32 @@ def test_read_tsv_rejects_non_rectangular_rows(tmp_path):
         read_tsv(str(path))
 
 
+def test_read_tsv_preserves_quoted_multiline_values(tmp_path):
+    path = tmp_path / "multiline.tsv"
+    path.write_bytes(
+        b'id\tnote\r\n1\t"one\rtwo\r\nthree\n""four""\tfive"\r\n2\tend\r\n'
+    )
+
+    note = 'one\rtwo\r\nthree\n"four"\tfive'
+    assert read_tsv(path) == [{"id": "1", "note": note}, {"id": "2", "note": "end"}]
+    assert read_tsv_columns(path, ["note"]) == [(note,), ("end",)]
+
+
+@pytest.mark.parametrize("read", [read_tsv, read_tsv_columns])
+@pytest.mark.parametrize("bad_row", [b"2\n", b'"one\ncell"\n'])
+def test_width_error_uses_first_physical_line_of_record(tmp_path, read, bad_row):
+    path = tmp_path / "broken.tsv"
+    prefix = (
+        b'id\t"multi\nline"\r\n'  # lines 1-2
+        b'1\t"a\rb\r\nc"\r\n'  # lines 3-5
+        b"\r\n"  # line 6
+    )
+    path.write_bytes(prefix + bad_row)
+
+    with pytest.raises(ValueError, match=r"at line 7: expected 2 columns, got 1\."):
+        read(path, ["id"])
+
+
 def test_tsv_column_projection_preserves_order_and_validates_unused_cells(tmp_path):
     path = tmp_path / "project.tsv"
     path.write_text(
@@ -64,6 +90,21 @@ def test_write_tsv_is_utf8_lf_and_rectangular(tmp_path):
             ["accession", "sequence", "kept"],
             ["α", "MAAA", "yes"],
         ]
+
+
+def test_write_tsv_quotes_bare_carriage_returns_in_headers_and_values(tmp_path):
+    path = tmp_path / "cr.tsv"
+    fields = ["i\rd", "note"]
+    rows = [{"i\rd": "a\rb", "note": "end\r"}, {"i\rd": "\rstart", "note": "\r"}]
+
+    write_tsv(path, iter(rows), fields)
+
+    assert path.read_bytes() == b'"i\rd"\tnote\n"a\rb"\t"end\r"\n"\rstart"\t"\r"\n'
+    assert read_tsv(path, return_fieldnames=True) == (rows, fields)
+    assert read_tsv_columns(path, ["note", "i\rd"]) == [
+        ("end\r", "a\rb"),
+        ("\r", "\rstart"),
+    ]
 
 
 def test_write_tsv_matches_dictwriter_bytes_for_all_supported_cells(tmp_path):
