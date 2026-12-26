@@ -4,6 +4,8 @@ import gzip
 import io
 import json
 import os
+import sys
+from unittest.mock import patch
 
 import pytest
 
@@ -172,6 +174,49 @@ def test_auxiliary_input_cannot_be_overwritten(
     assert main([command, input_option, str(source), "--out_file", str(source)]) == 1
     assert "Input and output paths should be different" in capsys.readouterr().err
     assert source.read_text() == contents
+
+
+@pytest.mark.parametrize("failure", ["write", "flush"])
+@pytest.mark.parametrize(
+    "args,output_name",
+    [
+        (["filter", "--report", "result.json"], "result.json"),
+        (["pad", "-o", "result.fa", "--report", "-"], "result.fa"),
+        (
+            ["intersection", "-o", "result.fa", "--in_gff", "in.gff", "--out_gff", "-"],
+            "result.fa",
+        ),
+    ],
+    ids=["fasta", "tsv", "gff"],
+)
+def test_stdout_failure_preserves_named_output(
+    tmp_path, monkeypatch, capsys, args, output_name, failure
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "in.fa").write_text(">seq1\nATGAAA\n")
+    if args[0] == "intersection":
+        (tmp_path / "in.gff").write_text("seq1\t.\tgene\t1\t6\t.\t+\t.\tID=g\n")
+    output = tmp_path / output_name
+    output.write_bytes(b"original")
+    files = set(tmp_path.iterdir())
+
+    with (
+        patch("sys.stdout.flush", side_effect=OSError("stdout flush failed")) as flush,
+        patch("sys.stdout.write", wraps=sys.stdout.write) as write,
+    ):
+        if failure == "write":
+            write.side_effect = OSError("stdout write failed")
+        status = main([*args, "-s", "in.fa"])
+
+    captured = capsys.readouterr()
+    assert status == 1
+    assert f"stdout {failure} failed" in captured.err
+    if failure == "write":
+        flush.assert_not_called()
+    else:
+        assert captured.out
+    assert output.read_bytes() == b"original"
+    assert set(tmp_path.iterdir()) == files
 
 
 @pytest.mark.parametrize("command", ["filter", "trimcodon"])

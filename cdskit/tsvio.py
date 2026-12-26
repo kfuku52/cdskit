@@ -173,6 +173,8 @@ def write_tsv(
             # Mapping and extra-column checks have already run above. Avoid a
             # second mapping allocation and DictWriter's duplicate key checks.
             writer.writerow([json_cell(row.get(name, "")) for name in fieldnames])
+        if path == "-":
+            out.flush()
 
 
 def write_sectioned_tsv(

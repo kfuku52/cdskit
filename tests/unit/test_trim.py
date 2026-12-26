@@ -1,6 +1,8 @@
 """Regression cases for the aligned FASTA filter and its retained-site log."""
 
 import gzip
+import sys
+from unittest.mock import patch
 
 import pytest
 
@@ -138,6 +140,41 @@ def test_invalid_or_empty_trim_keeps_both_outputs(tmp_path, content):
         == 1
     )
     assert log.read_text() == "old log" and dst.read_text() == "old output"
+
+
+@pytest.mark.parametrize("failure", ["write", "flush"])
+def test_stdout_failure_preserves_column_map(tmp_path, capsys, failure):
+    src, columns = tmp_path / "in.fa", tmp_path / "result.tsv"
+    src.write_text(">seq1\nATGAAA\n")
+    columns.write_bytes(b"original")
+    args = [
+        "trim",
+        "-s",
+        str(src),
+        "--seq_type",
+        "codon",
+        "--mode",
+        "gappy",
+        "--column_map",
+        str(columns),
+    ]
+    with (
+        patch("sys.stdout.flush", side_effect=OSError("stdout flush failed")) as flush,
+        patch("sys.stdout.write", wraps=sys.stdout.write) as write,
+    ):
+        if failure == "write":
+            write.side_effect = OSError("stdout write failed")
+        status = main(args)
+
+    captured = capsys.readouterr()
+    assert status == 1
+    assert f"stdout {failure} failed" in captured.err
+    if failure == "write":
+        flush.assert_not_called()
+    else:
+        assert captured.out == src.read_text()
+    assert columns.read_bytes() == b"original"
+    assert set(tmp_path.iterdir()) == {src, columns}
 
 
 @pytest.mark.parametrize(

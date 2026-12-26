@@ -266,6 +266,8 @@ def _trim_file(args, source, destination, outputs, threads):
         ) as output,
     ):
         _write_alignment(output, headers, projected, sum(mask), args, audit)
+        if destination == "-":
+            output.flush()
 
 
 def _validate_trim_options(args):

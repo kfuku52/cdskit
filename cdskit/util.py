@@ -395,7 +395,9 @@ def write_seqs(
                         )
                     )
     if outfile == "-":
-        Bio.SeqIO.write(records, sys.stdout, outseqformat)
+        out = sys.stdout
+        Bio.SeqIO.write(records, out, outseqformat)
+        out.flush()
     else:
         _write_named(records, outfile, outseqformat)
 
@@ -906,6 +908,8 @@ def write_gff(gff: dict[str, Any], outfile: Any) -> None:
                 f.write("###\n" * boundary_count)
             f.write("\t".join(map(str, row)) + "\n")
         f.write("###\n" * boundaries[len(data)])
+        if outfile == "-":
+            f.flush()
 
 
 def coordinates2ranges(gff_coordinates: Sequence[int]) -> list[tuple[int, int]]:
