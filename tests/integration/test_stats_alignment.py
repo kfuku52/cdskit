@@ -1,6 +1,9 @@
 """Compare against independently generated AMAS output and hand-counted sites."""
 
+import bz2
+from collections import Counter
 import csv
+import gzip
 from io import StringIO
 from pathlib import Path
 
@@ -8,7 +11,7 @@ import pytest
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
-from cdskit.stats import summarize_alignment
+from cdskit.stats import stats_main, summarize_alignment
 from cdskit.cli import main
 
 
@@ -82,6 +85,130 @@ def test_short_protein_alignment_counts_sites_across_blocks():
     assert row["Parsimony_informative_sites"] == 60
     assert row["A"] == row["C"] == 120
     assert row["Y"] == 180
+
+
+@pytest.mark.parametrize(
+    "seq_type,codec,alphabet,motifs,missing",
+    [
+        (
+            "dna",
+            gzip,
+            "ACGTKMRYSWBVHDXNO-?",
+            ("aAWSn-", "gGWSn-", "aGWSn-", "gGWSn-"),
+            8,
+        ),
+        (
+            "aa",
+            bz2,
+            "ACDEFGHIKLMNPQRSTVWYBJZX.*-?",
+            ("yABX*-", "wWJX*-", "yWZX*-", "wWBX*-"),
+            12,
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "taxa,repeats", [(1026, 1), (1026, 180), (4, 10924), (18, 10924)]
+)
+def test_exact_alignment_across_chunks_and_wide_blocks(
+    tmp_path,
+    mock_args,
+    capsys,
+    seq_type,
+    codec,
+    alphabet,
+    motifs,
+    missing,
+    taxa,
+    repeats,
+):
+    # Only the first two sites vary. The first becomes informative when the
+    # last two taxa repeat the states from the first two, across missing rows.
+    rows = [*motifs[:2], *(["??????"] * (taxa - 4)), *motifs[2:]]
+    source = tmp_path / "mixed.fa"
+    with codec.open(source, "wt") as handle:
+        for i, motif in enumerate(rows):
+            handle.write(f">id{taxa - i}\n{motif * repeats}\n")
+    stats_main(mock_args(mode="alignment", seqfile=str(source), seq_type=seq_type))
+    result = capsys.readouterr()
+    assert result.err == f"Number of input sequences: {taxa:,}\n"
+
+    columns = (
+        "Alignment_name No_of_taxa Alignment_length Total_matrix_cells "
+        "Undetermined_characters Missing_percent No_variable_sites "
+        "Proportion_variable_sites Parsimony_informative_sites "
+        "Proportion_parsimony_informative AT_content GC_content"
+    ).split()
+    counts = Counter("".join(motifs).upper())
+    counts["?"] = 6 * (taxa - 4)
+    unknown = (missing + counts["?"]) * repeats
+    cells = 6 * repeats * taxa
+    # DNA fractions are 3/4, 1/4, 1/2, 1/4 and zero for missing rows.
+    at = round(1.75 / taxa, 3)
+    content = (at, round(1 - at, 3)) if seq_type == "dna" else ("NA", "NA")
+    expected = [
+        source.name,
+        taxa,
+        6 * repeats,
+        cells,
+        unknown,
+        round(unknown / cells * 100, 3),
+        2 * repeats,
+        0.333,
+        repeats,
+        0.167,
+        *content,
+        *(counts[base] * repeats for base in alphabet),
+    ]
+    assert (
+        result.out
+        == "\t".join([*columns, *alphabet])
+        + "\n"
+        + "\t".join(map(str, expected))
+        + "\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid,message",
+    [
+        (">id0\nAC\n", "Duplicate sequence ID: id0"),
+        (">late\nC\n", "Alignment sequences must have equal lengths."),
+        (">late\nu.\n", "Invalid dna characters in late: ['.', 'U']"),
+    ],
+)
+def test_late_alignment_error_drains_stdin_without_writing(
+    tmp_path, mock_args, monkeypatch, capsys, invalid, message
+):
+    data = "".join(f">id{i}\nAC\n" for i in range(1030))
+    stream = StringIO(data + invalid + ">later\nA\n" * 1030)
+    monkeypatch.setattr("sys.stdin", stream)
+    output = tmp_path / "summary.tsv"
+    output.write_text("previous")
+    with pytest.raises(ValueError) as error:
+        stats_main(mock_args(mode="alignment", outfile=str(output)))
+    assert str(error.value) == message
+    assert stream.read() == ""
+    assert capsys.readouterr() == ("", "Number of input sequences: 2,061\n")
+    assert output.read_text() == "previous"
+
+
+@pytest.mark.parametrize(
+    "limit", [True, False], ids=["record-limit", "malformed-fastq"]
+)
+def test_late_reader_error_precedes_alignment_error(
+    monkeypatch, mock_args, capsys, limit
+):
+    data = "@bad\nUU\n+\n!!\n" + "".join(f"@id{i}\nAC\n+\n!!\n" for i in range(1030))
+    if limit:
+        monkeypatch.setenv("CDSKIT_MAX_SEQUENCE_RECORDS", "1028")
+        expected = "Input exceeds 1028 sequence records"
+    else:
+        data += "@broken\nAC\n+\n!\n"
+        expected = "quality"
+    monkeypatch.setattr("sys.stdin", StringIO(data))
+    with pytest.raises(ValueError, match=expected):
+        stats_main(mock_args(mode="alignment", inseqformat="fastq"))
+    assert capsys.readouterr() == ("", "")
 
 
 @pytest.mark.parametrize(

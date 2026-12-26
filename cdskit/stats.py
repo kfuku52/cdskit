@@ -1,5 +1,5 @@
-from collections import Counter
 from contextlib import redirect_stdout
+from itertools import chain, islice
 from pathlib import Path
 import re
 
@@ -12,7 +12,6 @@ from cdskit.util import (
     DnaValidation,
     iter_seq_chunks,
     parallel_map_ordered,
-    read_seqs,
     resolve_threads,
 )
 
@@ -124,16 +123,14 @@ _ALIGNMENT_ALPHABET_PATTERNS = {
     for kind, alphabet in ALPHABETS.items()
 }
 _PROTEIN_STATE_BITS = np.zeros(256, dtype=np.uint32)
-_PROTEIN_STATE_CODES = np.zeros(256, dtype=np.uint8)
 for _index, _residue in enumerate(sorted(STATES["aa"])):
     _PROTEIN_STATE_BITS[ord(_residue)] = 1 << _index
-    _PROTEIN_STATE_CODES[ord(_residue)] = _index + 1
 _PROTEIN_STATE_BITS.flags.writeable = False
-_PROTEIN_STATE_CODES.flags.writeable = False
 _DNA_STATE_BITS = np.zeros(256, dtype=np.uint8)
 _DNA_STATE_BITS[list(b"ACGT")] = (1, 2, 4, 8)
 _DNA_STATE_BITS.flags.writeable = False
 _ALIGNMENT_STATS_BLOCK = 65_536
+_ALIGNMENT_BATCH_SIZE = 512
 SUMMARY_COLUMNS = (
     "Alignment_name",
     "No_of_taxa",
@@ -150,123 +147,156 @@ SUMMARY_COLUMNS = (
 )
 
 
-def _alignment_character_counts(sequence, alphabet):
-    if len(sequence) < 256:
-        return Counter(sequence)
+def _alignment_sequence(record, length, seq_type, identifiers):
+    if not record.id or not record.id.strip():
+        raise ValueError("Alignment sequence IDs must not be empty.")
+    if record.id in identifiers:
+        raise ValueError(f"Duplicate sequence ID: {record.id}")
+    if len(record) != length:
+        raise ValueError("Alignment sequences must have equal lengths.")
+    sequence = str(record.seq).upper()
+    if _ALIGNMENT_ALPHABET_PATTERNS[seq_type].fullmatch(sequence) is None:
+        invalid = set(sequence) - set(ALPHABETS[seq_type])
+        raise ValueError(
+            f"Invalid {seq_type} characters in {record.id}: {sorted(invalid)}"
+        )
+    return sequence.encode("ascii")
+
+
+def _at_fraction(count):
+    # Both bytes.count and the histogram's item method take ASCII codes.
+    at = sum(count(base) for base in b"ATW")
+    gc = sum(count(base) for base in b"GCS")
+    return round(at / (at + gc), 3) if at + gc else 0
+
+
+def _short_alignment_counts(records, length, seq_type):
+    # Batch short rows to amortize NumPy overhead. Offset each column's
+    # ASCII values into separate bins, then add the bins across batches.
+    at_fractions: dict[str, float] = {}
+    by_site = np.zeros((length, 128), dtype=np.int64)
+    offsets = np.arange(length) * 128
+    while batch := list(islice(records, _ALIGNMENT_BATCH_SIZE)):
+        sequences = []
+        for record in batch:
+            sequence = _alignment_sequence(record, length, seq_type, at_fractions)
+            sequences.append(sequence)
+            at_fractions[record.id] = (
+                _at_fraction(sequence.count) if seq_type == "dna" else 0
+            )
+        codes = np.frombuffer(b"".join(sequences), dtype=np.uint8)
+        keys = codes.reshape(-1, length) + offsets
+        by_site += np.bincount(keys.ravel(), minlength=by_site.size).reshape(
+            by_site.shape
+        )
+    canonical = by_site[:, [ord(base) for base in STATES[seq_type]]]
+    variable = np.count_nonzero(np.count_nonzero(canonical, axis=1) >= 2)
+    informative = np.count_nonzero(np.count_nonzero(canonical >= 2, axis=1) >= 2)
+    return by_site.sum(axis=0), at_fractions, int(variable), int(informative)
+
+
+def _alignment_character_counts(codes):
+    if len(codes) <= _ALIGNMENT_STATS_BLOCK:
+        return np.bincount(codes, minlength=128)
     counts = np.zeros(128, dtype=np.int64)
-    for start in range(0, len(sequence), _ALIGNMENT_STATS_BLOCK):
-        encoded = sequence[start : start + _ALIGNMENT_STATS_BLOCK].encode("ascii")
-        counts += np.bincount(np.frombuffer(encoded, dtype=np.uint8), minlength=128)
-    return {letter: int(counts[ord(letter)]) for letter in alphabet}
+    for start in range(0, len(codes), _ALIGNMENT_STATS_BLOCK):
+        counts += np.bincount(
+            codes[start : start + _ALIGNMENT_STATS_BLOCK], minlength=128
+        )
+    return counts
 
 
-def _alignment_site_bit_counts(sequences, length, state_bits):
+def _add_site_bits(codes, state_bits, seen, repeated):
+    for start in range(0, len(codes), _ALIGNMENT_STATS_BLOCK):
+        block = slice(start, start + _ALIGNMENT_STATS_BLOCK)
+        residues = state_bits[codes[block]]
+        repeated[block] |= seen[block] & residues
+        seen[block] |= residues
+
+
+def _multiple_states(mask):
+    # Clearing the lowest set bit leaves a nonzero value if at least two
+    # different canonical states are present.
+    total = 0
+    for start in range(0, len(mask), _ALIGNMENT_STATS_BLOCK):
+        block = mask[start : start + _ALIGNMENT_STATS_BLOCK]
+        total += int(np.count_nonzero(block & (block - 1)))
+    return total
+
+
+def _wide_site_counts(sequences, length, state_bits):
     variable = informative = 0
     for start in range(0, length, _ALIGNMENT_STATS_BLOCK):
         end = min(start + _ALIGNMENT_STATS_BLOCK, length)
         seen = np.zeros(end - start, dtype=state_bits.dtype)
         repeated = np.zeros_like(seen)
-        for sequence in sequences:
-            codes = np.frombuffer(sequence[start:end].encode("ascii"), dtype=np.uint8)
-            residues = state_bits[codes]
-            repeated |= seen & residues
-            seen |= residues
-        # Clearing the lowest set bit leaves a nonzero value when there are
-        # two or more distinct canonical residues in the corresponding mask.
-        variable += int(np.count_nonzero(seen & (seen - 1)))
-        informative += int(np.count_nonzero(repeated & (repeated - 1)))
+        for codes in sequences:
+            _add_site_bits(codes[start:end], state_bits, seen, repeated)
+        variable += _multiple_states(seen)
+        informative += _multiple_states(repeated)
     return variable, informative
 
 
-def _protein_site_counts(block):
-    # Code zero contains ambiguous or missing residues. Each column
-    # has its own group of bins, so the matrix needs only one count.
-    width = block.shape[1]
-    bins = len(STATES["aa"]) + 1
-    offsets = np.arange(0, width * bins, bins, dtype=np.intp)
-    keys = _PROTEIN_STATE_CODES[block] + offsets
-    counts = np.bincount(keys.ravel(), minlength=width * bins).reshape(width, bins)[
-        :, 1:
-    ]
-    variable = np.count_nonzero(np.count_nonzero(counts, axis=1) >= 2)
-    informative = np.count_nonzero(np.count_nonzero(counts >= 2, axis=1) >= 2)
-    return int(variable), int(informative)
-
-
-def _alignment_site_counts(sequences, length, seq_type):
-    if length >= 256:
-        bits = _PROTEIN_STATE_BITS if seq_type == "aa" else _DNA_STATE_BITS
-        return _alignment_site_bit_counts(sequences, length, bits)
-    variable = informative = 0
-    # Protein counting uses an integer key for each cell. Keep that array
-    # bounded by limiting the number of columns per block.
-    max_cells = 262_144 if seq_type == "aa" else 1_000_000
-    block_width = max(1, min(length, max_cells // len(sequences)))
-    for start in range(0, length, block_width):
-        width = min(block_width, length - start)
-        block = np.frombuffer(
-            "".join(sequence[start : start + width] for sequence in sequences).encode(
-                "ascii"
-            ),
+def _long_alignment_counts(records, length, seq_type):
+    state_bits = _PROTEIN_STATE_BITS if seq_type == "aa" else _DNA_STATE_BITS
+    # For wide, shallow inputs, buffer a few byte rows and count by column
+    # block. Switch to full masks once they cost at most half the row storage.
+    buffer_limit = 4 * state_bits.itemsize if length > _ALIGNMENT_STATS_BLOCK else 0
+    pending: list[np.ndarray] = []
+    seen = repeated = None
+    counts = np.zeros(128, dtype=np.int64)
+    # Also tracks IDs for duplicate detection, including for protein alignments.
+    at_fractions: dict[str, float] = {}
+    for record in records:
+        codes = np.frombuffer(
+            _alignment_sequence(record, length, seq_type, at_fractions),
             dtype=np.uint8,
-        ).reshape(len(sequences), width)
-        if seq_type == "aa":
-            block_variable, block_informative = _protein_site_counts(block)
-            variable += block_variable
-            informative += block_informative
-            continue
-        present = np.zeros(width, dtype=np.uint8)
-        repeated = np.zeros(width, dtype=np.uint8)
-        for state in STATES[seq_type]:
-            counts_by_site = np.count_nonzero(block == ord(state), axis=0)
-            present += counts_by_site > 0
-            repeated += counts_by_site >= 2
-        variable += int(np.count_nonzero(present > 1))
-        informative += int(np.count_nonzero(repeated >= 2))
-    return variable, informative
+        )
+        local_counts = _alignment_character_counts(codes)
+        counts += local_counts
+        at_fractions[record.id] = (
+            _at_fraction(local_counts.item) if seq_type == "dna" else 0
+        )
+
+        if seen is None:
+            if len(pending) < buffer_limit:
+                pending.append(codes)
+                continue
+            seen = np.zeros(length, dtype=state_bits.dtype)
+            repeated = np.zeros_like(seen)
+            while pending:
+                _add_site_bits(pending.pop(), state_bits, seen, repeated)
+        _add_site_bits(codes, state_bits, seen, repeated)
+    if pending:
+        variable, informative = _wide_site_counts(pending, length, state_bits)
+    else:
+        variable = _multiple_states(seen)
+        informative = _multiple_states(repeated)
+    return counts, at_fractions, variable, informative
 
 
 def summarize_alignment(records, seq_type, name="-"):
     """Return one summary row; reject malformed input instead of dropping taxa."""
     if seq_type not in ALPHABETS:
         raise ValueError("Alignment sequence type must be dna or aa.")
-    if not records or not len(records[0]):
+    records = iter(records or ())
+    first = next(records, None)
+    if first is None or not len(first):
         raise ValueError("Alignment must contain nonempty sequences.")
-    length = len(records[0])
-    identifiers = set()
-    sequences = []
-    counts: Counter[str] = Counter()
-    at_fractions = {}
-    for record in records:
-        if not record.id or not record.id.strip():
-            raise ValueError("Alignment sequence IDs must not be empty.")
-        if record.id in identifiers:
-            raise ValueError(f"Duplicate sequence ID: {record.id}")
-        identifiers.add(record.id)
-        if len(record) != length:
-            raise ValueError("Alignment sequences must have equal lengths.")
-        sequence = str(record.seq).upper()
-        if _ALIGNMENT_ALPHABET_PATTERNS[seq_type].fullmatch(sequence) is None:
-            invalid = set(sequence) - set(ALPHABETS[seq_type])
-            raise ValueError(
-                f"Invalid {seq_type} characters in {record.id}: {sorted(invalid)}"
-            )
-        sequences.append(sequence)
-        local_counts = _alignment_character_counts(sequence, ALPHABETS[seq_type])
-        counts.update(local_counts)
-        if seq_type == "dna":
-            at = sum(local_counts[base] for base in "ATW")
-            gc = sum(local_counts[base] for base in "GCS")
-            at_fractions[record.id] = round(at / (at + gc), 3) if at + gc else 0
-    variable, informative = _alignment_site_counts(sequences, length, seq_type)
-    cells = len(records) * length
-    missing = sum(counts[base] for base in MISSING[seq_type])
+    length = len(first)
+    aggregate = _short_alignment_counts if length < 256 else _long_alignment_counts
+    counts, at_fractions, variable, informative = aggregate(
+        chain((first,), records), length, seq_type
+    )
+    num_seq = len(at_fractions)
+    cells = num_seq * length
+    missing = sum(int(counts[ord(base)]) for base in MISSING[seq_type])
     row = dict(
         zip(
             SUMMARY_COLUMNS,
             (
                 name,
-                len(records),
+                num_seq,
                 length,
                 cells,
                 missing,
@@ -285,11 +315,11 @@ def summarize_alignment(records, seq_type, name="-"):
         # AMAS averages already-rounded per-taxon AT fractions, then derives GC.
         # Even a taxon without ATW/GCS contributes zero AT (documented legacy rule).
         at_content = round(
-            sum(at_fractions[label] for label in sorted(at_fractions)) / len(records), 3
+            sum(at_fractions[label] for label in sorted(at_fractions)) / num_seq, 3
         )
         row["AT_content"] = at_content
         row["GC_content"] = round(1 - at_content, 3)
-    row.update({base: counts[base] for base in ALPHABETS[seq_type]})
+    row.update({base: int(counts[ord(base)]) for base in ALPHABETS[seq_type]})
     return row
 
 
@@ -299,12 +329,23 @@ def stats_main(args):
     outfile = getattr(args, "outfile", "-")
     if mode == "alignment":
         resolve_threads(getattr(args, "threads", 1))
-        records = read_seqs(seqfile=args.seqfile, seqformat=args.inseqformat)
-        row = summarize_alignment(
-            records,
-            seq_type,
-            getattr(args, "alignment_name", None) or Path(args.seqfile).name,
+        chunks = iter_seq_chunks(
+            seqfile=args.seqfile,
+            seqformat=args.inseqformat,
+            max_chunk_records=_ALIGNMENT_BATCH_SIZE,
+            max_chunk_residues=1_000_000,
         )
+        try:
+            row = summarize_alignment(
+                chain.from_iterable(chunks),
+                seq_type,
+                getattr(args, "alignment_name", None) or Path(args.seqfile).name,
+            )
+        except ValueError:
+            # Finish parsing for input limits, parser errors and the record count.
+            for _ in chunks:
+                pass
+            raise
         write_tsv(outfile, [row], [*SUMMARY_COLUMNS, *ALPHABETS[seq_type]])
     elif mode == "sequence":
         if seq_type != "dna":
