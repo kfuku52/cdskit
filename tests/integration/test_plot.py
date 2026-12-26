@@ -5,10 +5,14 @@ Tests for cdskit plot command.
 from xml.etree import ElementTree
 
 import Bio.SeqIO
+import matplotlib
 import pytest
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 
+from cdskit import plot
 from cdskit.aa_colors import CDSKIT, MUTED, VIVID
 from cdskit.cli import main
 from cdskit.plot import plot_main
@@ -391,6 +395,205 @@ class TestPlotMain:
         with pytest.raises(ValueError) as exc_info:
             plot_main(args)
         assert "Invalid --mode" in str(exc_info.value)
+
+
+def _dna_texts(tmp_path, mode, ids, *options, sequences=None):
+    source = tmp_path / "in.tab"
+    if sequences is None:
+        sequences = ["NNNATG"] * len(ids)
+    source.write_text(
+        "".join(f"{key}\t{seq}\n" for key, seq in zip(ids, sequences, strict=True))
+    )
+    output = tmp_path / "out.svg"
+    args = ["plot", "--mode", mode, "-s", str(source), "--in_seq_format", "tab"]
+    assert main([*args, *options, "-o", str(output)]) == 0
+    return [t.text for t in ElementTree.parse(output).findall(".//{*}text")]
+
+
+@pytest.mark.parametrize("mode,copies", [("summary", 1), ("map", 2), ("msa", 2)])
+def test_dna_literal_title_and_ids(tmp_path, mode, copies):
+    title = r"Samples $\notmath$ & <controls> \$5"
+    ids = ["$x_1$", r"\$tip", r"tip\A<&>"]
+    with matplotlib.rc_context({"svg.fonttype": "path", "text.parse_math": True}):
+        texts = _dna_texts(
+            tmp_path, mode, ids, "--title", title, "--top_n", "3", "--wrap", "3"
+        )
+        assert matplotlib.rcParams["svg.fonttype"] == "path"
+        assert matplotlib.rcParams["text.parse_math"]
+    assert texts.count(title) == 1
+    # The map shows both its rows and side chart. The MSA has two blocks.
+    for key in ids:
+        assert texts.count(key) == copies
+
+
+@pytest.mark.parametrize("mode,limit", [("summary", 22), ("map", 28), ("msa", 28)])
+def test_dna_shortening_collisions(tmp_path, mode, limit):
+    prefix = "sample_" + "x" * (limit - 8)
+    literal = prefix + "…"
+    numbered = "1 " + prefix[:-2] + "…"
+    ordinary = "sample_ordinary" * 3
+    first, second = prefix + "_b", prefix + "_a"
+    ids = [first, second, first, literal, numbered, ordinary, ordinary]
+    options = ["--top_n", str(len(ids))] if mode == "summary" else ["--wrap", "3"]
+    texts = _dna_texts(tmp_path, mode, ids, *options)
+    rows = [text for text in texts if text and "sample_" in text]
+
+    # Equal ambiguity counts are sorted by ID only in the side chart.
+    order = sorted(ids) if mode == "summary" else ids
+    labels = dict(zip(order, rows[: len(ids)], strict=True))
+    assert rows == [labels[key] for key in order] * (2 if mode == "msa" else 1)
+    assert len(set(rows)) == len(set(ids))
+    assert all(len(row) <= limit for row in rows)
+    assert labels[literal] == literal
+    assert labels[numbered] == numbered
+    assert labels[ordinary] == ordinary[: limit - 1] + "…"
+
+
+@pytest.mark.parametrize("top_n", [1, 2])
+@pytest.mark.parametrize("mode,shared", [("map", 27), ("map", 21), ("summary", 21)])
+def test_dna_bar_labels_follow_input_ids_before_ranking(tmp_path, mode, shared, top_n):
+    prefix = "sample_" + "x" * (shared - 7)
+    first, second = prefix + "_a", prefix + "_b"
+    texts = _dna_texts(
+        tmp_path,
+        mode,
+        [first, second],
+        "--top_n",
+        str(top_n),
+        sequences=["NNNATG", "NNNNNN"],
+    )
+    samples = [text for text in texts if text and "sample_" in text]
+    # The second input ranks first, even when the first is absent from the bars.
+    bars = [f"{n} {prefix[:19]}…" for n in (2, 1)]
+    assert [label for label in samples if len(label) == 22] == bars[:top_n]
+    if mode == "map":
+        # With only 21 shared characters the full IDs fit on the map.
+        rows = [f"1 {first}", f"2 {second}"]
+        if shared == 27:
+            rows = [f"{n} {prefix[:25]}…" for n in (1, 2)]
+        assert [label for label in samples if len(label) > 22] == rows
+
+
+def test_dna_map_reserves_numbered_labels_outside_top_n(tmp_path):
+    prefix = "sample_" + "x" * 20
+    short = "1 " + prefix[:19] + "…"
+    wide = "2 " + prefix[:25] + "…"
+    texts = _dna_texts(
+        tmp_path,
+        "map",
+        [prefix + "_a", prefix + "_b", short, wide],
+        "--top_n",
+        "1",
+        sequences=["NNNATG", "NNNNNN", "ATGATG", "ATGATG"],
+    )
+    assert texts.count(short) == texts.count(wide) == 1
+    assert f"3 {prefix[:25]}…" in texts
+    assert f"4 {prefix[:25]}…" in texts
+    assert f"4 {prefix[:19]}…" in texts
+
+
+def _dna_png(tmp_path, monkeypatch, mode, top_n, records, width=1100):
+    source = tmp_path / "in.fa"
+    source.write_text("".join(f">{key}\n{seq}\n" for key, seq in records))
+    output = tmp_path / "out.png"
+    canvases = []
+    serialize = plot._serialize_figure
+
+    def capture(fig, plotformat):
+        canvases.append(FigureCanvasAgg(fig))
+        return serialize(fig, plotformat)
+
+    args = ["plot", "--mode", mode, "-s", str(source), "-o", str(output)]
+    if width != 1100:
+        args.extend(["--width", str(width)])
+    with monkeypatch.context() as patch:
+        patch.setattr(plot, "_serialize_figure", capture)
+        assert main([*args, "--top_n", str(top_n), "--wrap", "9"]) == 0
+    (canvas,) = canvases
+    assert canvas.get_width_height() == (width, 780)
+    return canvas.figure, canvas.get_renderer()
+
+
+@pytest.mark.parametrize(
+    "prefix,width",
+    [
+        ("prefix_foo_bar_baz_sample_shared_long_id_", 1100),
+        ("W" * 32, 1100),
+        ("W" * 32, 720),
+    ],
+)
+@pytest.mark.parametrize(
+    "mode,top_n", [("summary", 4), ("map", 4), ("map", 0), ("msa", 4)]
+)
+def test_dna_labels_fit_rendered_panels(
+    tmp_path, monkeypatch, prefix, width, mode, top_n
+):
+    records = [
+        ("$x_1$", "ATGAAACCCGGGTTTAAG"),
+        (r"\$12", "NNNCCCAAATTTGGGTAC"),
+        (prefix + "1", "ATG------NGTACCAAA"),
+        (prefix + "2", "NACAAATAACNT---TTT"),
+    ]
+    fig, renderer = _dna_png(tmp_path, monkeypatch, mode, top_n, records, width)
+    if mode == "msa":
+        (ax,) = fig.axes
+        rows = [t for t in ax.texts if t.get_text().startswith(("1 ", "2 "))]
+        assert [t.get_text() for t in rows] == [
+            f"{n} {prefix[:25]}…" for n in (1, 2)
+        ] * 2
+        for row in rows:
+            box = row.get_window_extent(renderer)
+            assert 0 < box.x0 < box.x1 < ax.bbox.x0
+        return
+
+    main_ax, strip_ax = fig.axes[-2:]
+    assert main_ax.bbox.intervalx == pytest.approx(strip_ax.bbox.intervalx)
+    if mode == "map":
+        for label in [*main_ax.get_yticklabels(), main_ax.yaxis.label]:
+            assert label.get_window_extent(renderer).x0 > 0
+    if top_n:
+        bar_ax = fig.axes[0]
+        for label in bar_ax.get_yticklabels():
+            box = label.get_window_extent(renderer)
+            assert main_ax.bbox.x1 < box.x0 < box.x1 < bar_ax.bbox.x0
+        assert [t.get_text() for t in bar_ax.texts] == ["2", "1", "1", "0"]
+        for bar, count in zip(bar_ax.patches, bar_ax.texts, strict=True):
+            box = count.get_window_extent(renderer)
+            assert bar.get_window_extent(renderer).x1 < box.x0 < box.x1 < bar_ax.bbox.x1
+
+
+@pytest.mark.parametrize("mode", ["summary", "map"])
+def test_dna_top_bar_fits_multiple_digits(tmp_path, monkeypatch, mode):
+    records = [("short", "NNN" * 123), ("W" * 32, "ATG" * 123)]
+    fig, renderer = _dna_png(tmp_path, monkeypatch, mode, 1, records)
+    bar_ax, main_ax, _ = fig.axes
+    # A long ID outside the ranking needs no extra space between the panels.
+    ordinary, _ = _dna_png(tmp_path, monkeypatch, mode, 1, records[:1])
+    assert main_ax.bbox.x1 == pytest.approx(ordinary.axes[1].bbox.x1)
+    (count,) = bar_ax.texts
+    assert count.get_text() == "123"
+    assert count.get_window_extent(renderer).x1 < bar_ax.bbox.x1
+
+
+def test_dna_msa_svg_uses_vector_label_width(tmp_path, monkeypatch):
+    # At 11 pt this string is wider in SVG than in the hinted PNG font.
+    ids = ["C" * 32 + suffix for suffix in ("1", "2")]
+    left_edges = []
+    draw = Figure.draw
+
+    def measure(fig, renderer):
+        draw(fig, renderer)
+        # SVG uses a different DPI during drawing, restored after savefig.
+        left_edges.extend(
+            text.get_window_extent(renderer).x0
+            for text in fig.axes[0].texts
+            if text.get_text().startswith(("1 C", "2 C"))
+        )
+
+    monkeypatch.setattr(Figure, "draw", measure)
+    _dna_texts(tmp_path, "msa", ids, "--wrap", "3", "--row_height", "26")
+    assert len(left_edges) == 4
+    assert min(left_edges) > 0
 
 
 def _protein_labels(source, *options):

@@ -6,17 +6,14 @@ from pathlib import Path
 
 import matplotlib
 import numpy as np
-
-matplotlib.use("Agg")
-matplotlib.rcParams["svg.fonttype"] = "none"
-
+from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.backends.backend_svg import FigureCanvasSVG
 from matplotlib.colors import BoundaryNorm, ListedColormap, to_rgba
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, PathPatch, Rectangle
-from matplotlib.textpath import TextPath
+from matplotlib.textpath import TextPath, TextToPath
 from matplotlib.transforms import Affine2D
 
 from cdskit.aa_colors import CDSKIT, MUTED, get_aa_palette
@@ -56,6 +53,8 @@ DEFAULT_HEIGHT = 720
 DEFAULT_ROW_HEIGHT = 18
 DEFAULT_LABEL_WIDTH = 180
 DEFAULT_WRAP = 60
+ROW_LABEL_LIMIT = 28
+BAR_LABEL_LIMIT = 22
 VALID_PLOT_MODES = frozenset(("summary", "map", "msa"))
 VALID_PLOT_FORMATS = frozenset(("pdf", "svg", "png"))
 
@@ -138,13 +137,45 @@ def _fmt_count(value):
     return f"{int(value):,}"
 
 
-def _truncate_text(text, limit=28):
+def _truncate_text(text, limit=ROW_LABEL_LIMIT):
     text = str(text)
     if len(text) <= limit:
         return text
     if limit <= 1:
         return text[:limit]
     return text[: limit - 1] + "…"
+
+
+def _sequence_labels(records, *, with_bars=False) -> dict[str, str]:
+    """Assign each distinct ID one row label, in input order before ranking."""
+    # If labels are unique at the narrowest width, they are unique on both axes.
+    limit = BAR_LABEL_LIMIT if with_bars else ROW_LABEL_LIMIT
+    labels = {record.id: _truncate_text(record.id) for record in records}
+    counts = Counter(_truncate_text(label, limit) for label in labels.values())
+    number = 0
+    for key, label in labels.items():
+        short = _truncate_text(label, limit)
+        if key == short or counts[short] == 1:
+            continue
+        # Never reuse a number or take an existing literal or abbreviated label.
+        while short in counts:
+            number += 1
+            labels[key] = _truncate_text(f"{number} {label}")
+            short = _truncate_text(labels[key], limit)
+    return labels
+
+
+def _draw_title(fig, title):
+    fig.text(
+        0.08,
+        0.94,
+        title,
+        fontsize=18,
+        fontweight="bold",
+        ha="left",
+        va="top",
+        parse_math=False,
+    )
 
 
 def _compute_sequence_stats(records, threads):
@@ -582,7 +613,7 @@ def _get_msa_block_layout(num_records):
 
 
 def _draw_msa_block(
-    ax, records, msa_summary, start, end, wrap, font_size, y_offset, layout, colors
+    ax, labels, msa_summary, start, end, wrap, font_size, y_offset, layout, colors
 ):
     block_len = end - start
     block_codons = block_len // 3
@@ -640,7 +671,7 @@ def _draw_msa_block(
 
     aa_font_size = max(font_size - 0.6, 5)
     codon_font_size = max(font_size * 0.42, 4)
-    for row_idx, _record in enumerate(records):
+    for row_idx in range(len(labels)):
         row_top = seq_y_start + row_idx * row_step
         if block_codons > 0:
             _draw_msa_rect(
@@ -768,16 +799,17 @@ def _draw_msa_block(
         clip_on=False,
         color=COL_MSA_TEXT,
     )
-    for row_idx, record in enumerate(records):
+    for row_idx, label in enumerate(labels):
         ax.text(
             -0.02,
             seq_y_start + row_idx * row_step + (row_panel_height / 2.0),
-            _truncate_text(record.id, 28),
+            label,
             transform=y_transform,
             ha="right",
             va="center",
             fontsize=font_size,
             clip_on=False,
+            parse_math=False,
         )
 
 
@@ -785,7 +817,8 @@ def _serialize_figure(fig, plotformat):
     if plotformat == "svg":
         FigureCanvasSVG(fig)
         text_buffer = io.StringIO()
-        fig.savefig(text_buffer, format="svg", metadata={"Date": None})
+        with matplotlib.rc_context({"svg.fonttype": "none"}):
+            fig.savefig(text_buffer, format="svg", metadata={"Date": None})
         return text_buffer.getvalue()
     binary_buffer = io.BytesIO()
     fig.savefig(binary_buffer, format=plotformat, metadata={"Date": None})
@@ -813,7 +846,54 @@ def _write_serialized_plot(payload, outfile, plotformat):
             f.write(payload)
 
 
-def _plot_ambiguous_bar_chart(ax, records, top_n, title):
+class _LabelMetrics(RendererAgg):
+    """Measure labels without drawing the figure, allowing for PNG font hinting."""
+
+    def __init__(self, figure):
+        super().__init__(1, 1, figure.dpi)
+        self.vector = TextToPath()
+
+    def get_text_width_height_descent(self, s, prop, ismath):
+        width, height, descent = super().get_text_width_height_descent(s, prop, ismath)
+        points, _, _ = self.vector.get_text_width_height_descent(s, prop, ismath)
+        return max(width, self.points_to_pixels(points)), height, descent
+
+
+def _y_label_space(ax, renderer, available):
+    """Include the tick padding and the vertical axis title in the margin."""
+    box = ax.yaxis.get_tightbbox(renderer)
+    if box is None:
+        return 0
+    space = ax.bbox.x0 - box.x0 + 8
+    ticks = ax.get_yticklabels()
+    if space > available and ticks:
+        # On a narrow canvas, scale only the tick text, not the axis title.
+        widest = max(t.get_window_extent(renderer).width for t in ticks)
+        if widest:
+            scale = 1 - (space - available) / widest
+            # Round down to whole pixels before Agg applies font hinting.
+            pixel = 72 / ax.figure.dpi
+            size = ticks[0].get_fontsize() * scale
+            ax.tick_params(axis="y", labelsize=max(1, (size // pixel) * pixel))
+    return min(space, available)
+
+
+def _fit_panel_labels(main_ax, strip_ax, bar_ax):
+    # Keep the original panel positions whenever the labels already fit.
+    width = main_ax.figure.bbox.width
+    renderer = _LabelMetrics(main_ax.figure)
+    left, right = main_ax.bbox.intervalx
+    left = max(left, _y_label_space(main_ax, renderer, 0.42 * width))
+    if bar_ax is not None:
+        available = bar_ax.bbox.x0 - left
+        gap = _y_label_space(bar_ax, renderer, 0.75 * available)
+        right = min(right, bar_ax.bbox.x0 - gap)
+    for ax in (main_ax, strip_ax):
+        pos = ax.get_position()
+        ax.set_position([left / width, pos.y0, (right - left) / width, pos.height])
+
+
+def _plot_ambiguous_bar_chart(ax, records, top_n, title, labels):
     if (top_n <= 0) or (len(records) == 0):
         ax.axis("off")
         return
@@ -826,25 +906,35 @@ def _plot_ambiguous_bar_chart(ax, records, top_n, title):
     counts = np.array(
         [record["ambiguous_codons"] for record in top_records], dtype=float
     )
-    labels = [_truncate_text(record["seq_id"], 22) for record in top_records]
+    bar_labels = [
+        _truncate_text(labels[record["seq_id"]], BAR_LABEL_LIMIT)
+        for record in top_records
+    ]
     ypos = np.arange(len(top_records))
     ax.barh(ypos, counts, color=COL_BAR, edgecolor=COL_BAR_EDGE, linewidth=1.0)
     ax.set_yticks(ypos)
-    ax.set_yticklabels(labels)
+    ax.set_yticklabels(bar_labels, parse_math=False)
     ax.invert_yaxis()
     ax.set_title(title, fontsize=12)
     ax.set_xlabel("Ambiguous codons")
     ax.grid(axis="x", color="#dfe5ea", linewidth=0.8, alpha=0.8)
     ax.set_axisbelow(True)
+    maximum = max(1.0, counts[0])
+    offset = 0.03 * maximum
     for y, count in zip(ypos, counts, strict=False):
         ax.text(
-            count + 0.03 * max(1.0, counts.max()),
+            count + offset,
             y,
             str(int(count)),
             va="center",
             ha="left",
             fontsize=9,
         )
+    # Reserve the width of the printed counts inside the right spine.
+    renderer = _LabelMetrics(ax.figure)
+    count_width = max(t.get_window_extent(renderer).width for t in ax.texts)
+    fraction = max(0.5, 1 - (count_width + 6) / ax.bbox.width)
+    ax.set_xlim(0, (maximum + offset) / fraction)
 
 
 def _build_summary_figure(records, site_summaries, kept_sites, ambiguous_by_seq, args):
@@ -890,7 +980,7 @@ def _build_summary_figure(records, site_summaries, kept_sites, ambiguous_by_seq,
     main_ax = fig.add_subplot(gs[0, 0])
     strip_ax = fig.add_subplot(gs[1, 0], sharex=main_ax)
 
-    fig.text(0.08, 0.94, title, fontsize=18, fontweight="bold", ha="left", va="top")
+    _draw_title(fig, title)
     fig.text(
         0.08, 0.90, summary_text, fontsize=10, ha="left", va="top", color="#607d8b"
     )
@@ -985,8 +1075,13 @@ def _build_summary_figure(records, site_summaries, kept_sites, ambiguous_by_seq,
 
     if bar_ax is not None:
         _plot_ambiguous_bar_chart(
-            bar_ax, ambiguous_by_seq, top_n, "Top ambiguous sequences"
+            bar_ax,
+            ambiguous_by_seq,
+            top_n,
+            "Top ambiguous sequences",
+            _sequence_labels(records, with_bars=True),
         )
+        _fit_panel_labels(main_ax, strip_ax, bar_ax)
 
     return fig
 
@@ -1016,6 +1111,7 @@ def _build_map_figure(records, summary, args):
         raise ValueError("Rendered map height exceeds the 20,000 pixel safety limit.")
     left_margin = min(0.42, max(0.12, label_width / max(1.0, float(width))))
     show_bar_chart = (top_n > 0) and (len(summary["sequence_ambiguous_counts"]) > 0)
+    labels = _sequence_labels(records, with_bars=show_bar_chart)
 
     fig = Figure(figsize=(width / 100.0, height / 100.0), dpi=100, facecolor="white")
     grid_kwargs = {
@@ -1038,7 +1134,7 @@ def _build_map_figure(records, summary, args):
     map_ax = fig.add_subplot(gs[0, 0])
     strip_ax = fig.add_subplot(gs[1, 0], sharex=map_ax)
 
-    fig.text(0.08, 0.94, title, fontsize=18, fontweight="bold", ha="left", va="top")
+    _draw_title(fig, title)
     fig.text(
         0.08,
         0.90,
@@ -1104,7 +1200,7 @@ def _build_map_figure(records, summary, args):
         map_ax.set_xlim(-0.5, num_sites - 0.5)
         map_ax.set_ylabel("Sequence")
         map_ax.set_yticks(np.arange(num_records))
-        map_ax.set_yticklabels([_truncate_text(record.id, 28) for record in records])
+        map_ax.set_yticklabels([labels[r.id] for r in records], parse_math=False)
         map_ax.set_title("Codon-state alignment map", fontsize=12)
         map_ax.tick_params(axis="x", labelbottom=False)
 
@@ -1130,8 +1226,9 @@ def _build_map_figure(records, summary, args):
             for seq_id, count in summary["sequence_ambiguous_counts"]
         ]
         _plot_ambiguous_bar_chart(
-            bar_ax, top_records, top_n, "Top ambiguous codon counts"
+            bar_ax, top_records, top_n, "Top ambiguous codon counts", labels
         )
+    _fit_panel_labels(map_ax, strip_ax, bar_ax)
 
     return fig
 
@@ -1175,17 +1272,23 @@ def _build_msa_figure(records, args):
     height = max(base_height, 130 + int(total_msa_height * unit_px))
     if height > 20_000:
         raise ValueError("Rendered MSA height exceeds the 20,000 pixel safety limit.")
-    left_margin = min(0.42, max(0.14, label_width / max(1.0, float(width))))
-    desired_nt_px = max(6.0, font_size * 0.58)
-    grid_width_fraction = min(
-        0.98 - left_margin, (wrap * desired_nt_px) / max(1.0, float(width))
-    )
-    right_fraction = min(0.98, left_margin + grid_width_fraction)
-
     fig = Figure(figsize=(width / 100.0, height / 100.0), dpi=100, facecolor="white")
-    msa_ax = fig.add_axes((left_margin, 0.06, right_fraction - left_margin, 0.77))
+    labels = _sequence_labels(records)
+    renderer = _LabelMetrics(fig)
+    font = FontProperties(size=font_size)
+    widest = max(
+        renderer.get_text_width_height_descent(text, font, False)[0]
+        for text in ("AA frequency", *labels.values())
+    )
+    desired_width = wrap * max(6.0, font_size * 0.58)
+    left_margin = min(0.42, max(0.14, label_width / width))
+    # The right-aligned labels sit 2% of the block width before its first cell.
+    label_gap = 0.02 * min(desired_width, width * (0.98 - left_margin))
+    left_margin = max(left_margin, min(0.8, (widest + label_gap + 8) / width))
+    grid_width = min(0.98 - left_margin, desired_width / width)
+    msa_ax = fig.add_axes((left_margin, 0.06, grid_width, 0.77))
 
-    fig.text(0.08, 0.94, title, fontsize=18, fontweight="bold", ha="left", va="top")
+    _draw_title(fig, title)
     fig.text(
         0.08,
         0.90,
@@ -1240,12 +1343,13 @@ def _build_msa_figure(records, args):
     msa_ax.set_yticks([])
     msa_ax.set_frame_on(False)
 
+    row_labels = [labels[record.id] for record in records]
     for block_idx in range(num_blocks):
         start = block_idx * wrap
         end = min(num_sites, start + wrap)
         _draw_msa_block(
             ax=msa_ax,
-            records=records,
+            labels=row_labels,
             msa_summary=msa_summary,
             start=start,
             end=end,
