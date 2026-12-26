@@ -706,9 +706,9 @@ p_hammer.add_argument(
     type=str,
     required=False,
     action="store",
-    help='default=%(default)s: Threshold number of "nail sequences" to hammer down. '
-    "Codon columns are removed if there are no more than this number of non-missing sequences. "
-    '"all" generates a completely no-gap output.',
+    help="default=%(default)s: Keep codon columns occupied by at least N sequences. "
+    "Count translated amino acids except -, ?, X and *. N is a positive integer "
+    'capped at the number of input sequences. "all" sets N to that cap.',
 )
 p_hammer.add_argument(
     "--prevent_gap_only",
@@ -717,7 +717,8 @@ p_hammer.add_argument(
     type=strtobool,
     required=False,
     action="store",
-    help="default=%(default)s: Whether to relax (decrease) --nail when a gap-only sequence is generated.",
+    help='default=%(default)s: Allow hammer to lower --nail (even "all") if filtering '
+    "would leave a sequence with only gaps or missing bases.",
 )
 p_hammer.set_defaults(handler=command_hammer)
 
