@@ -8,7 +8,7 @@ import stat
 import tempfile
 import warnings
 from collections.abc import Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from itertools import islice
 from pathlib import Path
 from typing import Any, TypeAlias
@@ -110,6 +110,26 @@ def _preserve_output_mode(temporary: Path, destination: Path) -> None:
         temporary.chmod(stat.S_IMODE(destination.stat().st_mode))
 
 
+def _discard_temporary(path: Path, error: BaseException) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        error.add_note(f"Could not remove temporary file {path}: {exc}")
+
+
+def _temporary_path(destination: Path, suffix: str) -> Path:
+    fd, name = tempfile.mkstemp(
+        prefix=f".{destination.name}.", suffix=suffix, dir=str(destination.parent)
+    )
+    temporary = Path(name)
+    try:
+        os.close(fd)
+    except BaseException as error:
+        _discard_temporary(temporary, error)
+        raise
+    return temporary
+
+
 @contextmanager
 def atomic_output_path(path: Pathish) -> Iterator[str]:
     """Yield a same-directory temporary path and atomically replace *path*."""
@@ -121,14 +141,8 @@ def atomic_output_path(path: Pathish) -> Iterator[str]:
         return
     validate_output_paths([destination])
     destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary_name = tempfile.mkstemp(
-        prefix=f".{destination.name}.",
-        suffix=".tmp"
-        + (destination.suffix if destination.suffix.lower() in (".gz", ".bz2") else ""),
-        dir=str(destination.parent),
-    )
-    os.close(fd)
-    temporary = Path(temporary_name)
+    suffix = destination.suffix if destination.suffix.lower() in (".gz", ".bz2") else ""
+    temporary = _temporary_path(destination, f".tmp{suffix}")
     try:
         yield str(temporary)
         # Windows rejects fsync on a read-only descriptor, so reopen read/write.
@@ -137,9 +151,9 @@ def atomic_output_path(path: Pathish) -> Iterator[str]:
         validate_output_paths([destination])
         _preserve_output_mode(temporary, destination)
         os.replace(temporary, destination)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
+    except BaseException as error:
+        _discard_temporary(temporary, error)
+        raise
 
 
 @contextmanager
@@ -151,17 +165,12 @@ def atomic_output_paths(paths: Iterable[Pathish]) -> Iterator[list[str]]:
     validate_output_paths(destinations)
     temporary_paths: list[Path] = []
     backup_paths: list[Path | None] = []
-    commit_succeeded = False
     try:
         for destination in destinations:
             destination.parent.mkdir(parents=True, exist_ok=True)
-            fd, temporary_name = tempfile.mkstemp(
-                prefix=f".{destination.name}.",
-                suffix=f".tmp{destination.suffix}",
-                dir=str(destination.parent),
+            temporary_paths.append(
+                _temporary_path(destination, f".tmp{destination.suffix}")
             )
-            os.close(fd)
-            temporary_paths.append(Path(temporary_name))
         normalized_temporary_paths = {normalized_path(path) for path in temporary_paths}
         _ACTIVE_STAGED_PATHS.update(normalized_temporary_paths)
         try:
@@ -172,7 +181,7 @@ def atomic_output_paths(paths: Iterable[Pathish]) -> Iterator[list[str]]:
             with temporary_path.open("rb+") as handle:
                 os.fsync(handle.fileno())
 
-        committed = 0
+        new_outputs: dict[Path, os.stat_result] = {}
         try:
             validate_output_paths(destinations)
             for temporary_path, destination in zip(
@@ -181,14 +190,8 @@ def atomic_output_paths(paths: Iterable[Pathish]) -> Iterator[list[str]]:
                 _preserve_output_mode(temporary_path, destination)
             for destination in destinations:
                 if destination.exists() or destination.is_symlink():
-                    fd, backup_name = tempfile.mkstemp(
-                        prefix=f".{destination.name}.",
-                        suffix=".bak",
-                        dir=str(destination.parent),
-                    )
-                    os.close(fd)
-                    os.unlink(backup_name)
-                    new_backup = Path(backup_name)
+                    new_backup = _temporary_path(destination, ".bak")
+                    new_backup.unlink()
                     # Record recovery state before a rename: interruption may
                     # arrive after the OS moved the file but before returning.
                     backup_paths.append(new_backup)
@@ -196,14 +199,17 @@ def atomic_output_paths(paths: Iterable[Pathish]) -> Iterator[list[str]]:
                 else:
                     backup_paths.append(None)
 
-            for temporary_path, destination in zip(
+            for temporary_path, destination, backup_path in zip(
                 temporary_paths,
                 destinations,
+                backup_paths,
                 strict=True,
             ):
-                committed += 1
+                if backup_path is None:
+                    # A failed or interrupted replace may leave another writer's
+                    # file at the destination. Only undo our own installation.
+                    new_outputs[destination] = temporary_path.lstat()
                 os.replace(temporary_path, destination)
-            commit_succeeded = True
         except BaseException as commit_error:
             # KeyboardInterrupt/SystemExit must roll back just like I/O errors.
             rollback_errors: list[str] = []
@@ -214,10 +220,12 @@ def atomic_output_paths(paths: Iterable[Pathish]) -> Iterator[list[str]]:
                         backup_path.exists() or backup_path.is_symlink()
                     ):
                         os.replace(backup_path, destination)
-                    elif index < committed and (
-                        destination.exists() or destination.is_symlink()
-                    ):
-                        destination.unlink()
+                    elif destination in new_outputs:
+                        with suppress(FileNotFoundError):
+                            if os.path.samestat(
+                                destination.lstat(), new_outputs[destination]
+                            ):
+                                destination.unlink()
                 except OSError as rollback_error:
                     rollback_errors.append(str(rollback_error))
             if rollback_errors:
@@ -235,24 +243,21 @@ def atomic_output_paths(paths: Iterable[Pathish]) -> Iterator[list[str]]:
                     )
                 ) from commit_error
             raise
-    finally:
+    except BaseException as error:
         for temporary_path in temporary_paths:
-            if temporary_path.exists():
-                temporary_path.unlink()
-        if commit_succeeded:
-            for backup_path in backup_paths:
-                if backup_path is not None and (
-                    backup_path.exists() or backup_path.is_symlink()
-                ):
-                    try:
-                        backup_path.unlink()
-                    except OSError as exc:
-                        warnings.warn(
-                            "Committed outputs, but could not remove recovery "
-                            f"backup {backup_path}: {exc}",
-                            RuntimeWarning,
-                            stacklevel=2,
-                        )
+            _discard_temporary(temporary_path, error)
+        raise
+    for backup_path in backup_paths:
+        if backup_path is not None:
+            try:
+                backup_path.unlink(missing_ok=True)
+            except OSError as exc:
+                warnings.warn(
+                    "Committed outputs, but could not remove recovery "
+                    f"backup {backup_path}: {exc}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
 
 
 @contextmanager

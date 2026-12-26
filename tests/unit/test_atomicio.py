@@ -48,6 +48,80 @@ def test_literal_tilde_does_not_collide_with_home(tmp_path, monkeypatch):
     assert (literal / "input.txt").read_text() == "output"
 
 
+@pytest.mark.parametrize(
+    ("multiple", "fail_at"),
+    [(False, 1), (True, 2), (True, 4)],
+    ids=["single", "second-stage", "second-backup"],
+)
+def test_close_failure_removes_placeholder_and_restores_outputs(
+    tmp_path, monkeypatch, multiple, fail_at
+):
+    first, second = tmp_path / "a", tmp_path / "b"
+    for path in first, second:
+        path.write_text(path.name)
+    close = os.close
+    calls = 0
+
+    def fail_close(fd):
+        nonlocal calls
+        close(fd)
+        calls += 1
+        if calls == fail_at:
+            raise OSError("close failed")
+
+    monkeypatch.setattr(atomicio.os, "close", fail_close)
+    with pytest.raises(OSError, match="close failed"):
+        if multiple:
+            with atomicio.atomic_output_paths([first, second]) as staged:
+                for path in staged:
+                    Path(path).write_text("new")
+        else:
+            with atomicio.atomic_output_path(first):
+                pytest.fail("A failed close must prevent writing")
+    assert {p.name: p.read_text() for p in tmp_path.iterdir()} == {"a": "a", "b": "b"}
+
+
+@pytest.mark.parametrize("already_installed", [False, True])
+def test_failed_install_keeps_file_created_by_another_writer(
+    tmp_path, monkeypatch, already_installed
+):
+    first, second = tmp_path / "a", tmp_path / "b"
+    original, concurrent = (second, first) if already_installed else (first, second)
+    original.write_text("original")
+    other = tmp_path / "other"
+    other.write_text("other writer")
+    replace = os.replace
+
+    def fail_second_install(src, dst):
+        if Path(dst) == second and Path(src).suffix != ".bak":
+            replace(other, concurrent)
+            raise PermissionError("replace failed")
+        replace(src, dst)
+
+    monkeypatch.setattr(atomicio.os, "replace", fail_second_install)
+    with pytest.raises(PermissionError, match="replace failed"):
+        with atomicio.atomic_output_paths([first, second]) as staged:
+            for path in staged:
+                Path(path).write_text("new")
+    assert original.read_text() == "original"
+    assert concurrent.read_text() == "other writer"
+    assert set(tmp_path.iterdir()) == {first, second}
+
+
+def test_cleanup_failure_preserves_write_error_and_cleans_other_files(tmp_path):
+    first, second = tmp_path / "a", tmp_path / "b"
+    first.write_text("original")
+    with pytest.raises(OSError, match="write failed") as error:
+        with atomicio.atomic_output_paths([first, second]) as staged:
+            blocked = Path(staged[0])
+            blocked.unlink()
+            blocked.mkdir()  # Cannot be removed with unlink().
+            raise OSError("write failed")
+    assert any(str(blocked) in note for note in error.value.__notes__)
+    assert first.read_text() == "original"
+    assert set(tmp_path.iterdir()) == {first, blocked}
+
+
 @pytest.mark.parametrize("error_type", [KeyboardInterrupt])
 @pytest.mark.parametrize("phase", ["backup", "install"])
 @pytest.mark.parametrize("after_replace", [False, True])
