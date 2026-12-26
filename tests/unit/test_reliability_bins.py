@@ -6,9 +6,38 @@ import warnings
 import numpy as np
 import pytest
 
-from cdskit.localize_evaluation import reliability_bins
+from cdskit.localize_evaluation import probability_metrics, reliability_bins
 
 pytestmark = pytest.mark.unit
+
+
+def test_probability_metrics_exclude_unknown_cells_but_keep_observed_negatives():
+    y = [[1, 0, np.nan], [0, np.nan, np.nan], [np.nan, 0, np.nan]]
+    p = [[0.5, 0.0, 1.0], [0.5, 1.0, 0.0], [1.0, 1.0, 0.5]]
+    with np.errstate(all="raise"):
+        result = probability_metrics(y, p, ["x", "negative", "absent"])
+    assert result["observed_count"] == 4 and result["unknown_count"] == 5
+    assert result["average_precision_by_label"] == {
+        "x": 0.5,
+        "negative": None,
+        "absent": None,
+    }
+    assert result["macro_average_precision_observed"] == 0.5
+    assert result["micro_average_precision"] == pytest.approx(1 / 3)
+    assert result["brier_score"] == 0.375
+    bins = result["reliability_by_label"]
+    assert bins["x"][5]["count"] == 2
+    assert bins["x"][5]["positive_fraction"] == 0.5
+    assert bins["negative"][-1]["positive_fraction"] == 0
+    assert all(
+        b["count"] == 0 and b["positive_fraction"] is None for b in bins["absent"]
+    )
+
+
+@pytest.mark.parametrize("value", [-0.01, 1.01, np.nan, np.inf, 0.5 + 1j, None])
+def test_probability_metrics_validate_range_before_masking_unknowns(value):
+    with pytest.raises(ValueError, match="Probabilities"):
+        probability_metrics([[np.nan]], [[value]], ["x"])
 
 
 def _original_bins(target, probability, bins=10):

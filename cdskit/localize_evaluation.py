@@ -17,7 +17,7 @@ def normalize_partition_id(value):
 
 
 def _group_members(groups, rows):
-    if len(groups) != rows:
+    if np.ndim(groups) != 1 or len(groups) != rows:
         raise ValueError("Complete groups must match evaluation rows.")
     members: dict[str, list[int]] = {}
     for i, group in enumerate(groups):
@@ -26,6 +26,13 @@ def _group_members(groups, rows):
             raise ValueError("Complete groups must match evaluation rows.")
         members.setdefault(key, []).append(i)
     return members
+
+
+def _evaluation_targets(target):
+    # Check before observed_targets converts to float32 and drops imaginary parts.
+    if np.iscomplexobj(target):
+        raise ValueError("Observed targets must be binary; use NaN for unknown.")
+    return observed_targets(target)
 
 
 def _bootstrap_inputs(target, predictions, groups, labels, iterations):
@@ -47,7 +54,7 @@ def _bootstrap_inputs(target, predictions, groups, labels, iterations):
         )
     # Validate the full population before resampling: a bad row might otherwise
     # escape validation when no draw happens to contain it.
-    observed_targets(target)
+    _evaluation_targets(target)
     if any(not np.isin(prediction, [0, 1]).all() for prediction in predictions):
         raise ValueError("Bootstrap predictions must be binary.")
     return target, predictions, _group_members(groups, len(target))
@@ -56,13 +63,15 @@ def _bootstrap_inputs(target, predictions, groups, labels, iterations):
 def assert_disjoint(train_rows, test_rows):
     from cdskit.localize_model import to_canonical_aa_sequence
 
-    accessions = {
-        normalize_partition_id(row.get("accession")) for row in train_rows
-    } - {None}
-    sequences = {to_canonical_aa_sequence(row["sequence"]) for row in train_rows}
-    clusters = {normalize_partition_id(row.get("cluster_id")) for row in train_rows} - {
-        None
-    }
+    accessions = set()
+    sequences = set()
+    clusters = set()
+    for row in train_rows:
+        accessions.add(normalize_partition_id(row.get("accession")))
+        sequences.add(to_canonical_aa_sequence(row["sequence"]))
+        clusters.add(normalize_partition_id(row.get("cluster_id")))
+    accessions.discard(None)
+    clusters.discard(None)
     overlap = [
         row
         for row in test_rows
@@ -122,6 +131,7 @@ def grouped_folds(rows, groups, n_folds=5, seed=1):
 
 
 def average_precision(target, scores):
+    raw_scores = scores
     target, scores = np.asarray(target), np.asarray(scores)
     if (
         target.ndim != 1
@@ -133,16 +143,26 @@ def average_precision(target, scores):
         raise ValueError(
             "AP requires matching binary targets and finite numeric scores."
         )
-    if not target.sum():
+    positives = np.count_nonzero(target)
+    if not positives:
         return None  # Undefined for a label with no positives; never silently report 0.
+    # Mixed integer inputs can promote to float64 and create false ties.
+    # Compare the original Python scalars beyond float64's exact integer range.
+    if (
+        isinstance(raw_scores, (list, tuple))
+        and scores.dtype == np.float64
+        and np.any(np.abs(scores) >= 2**53)
+    ):
+        scores = np.array([np.asarray(s).item() for s in raw_scores], dtype=object)
     # Negating unsigned integers wraps at zero; negating booleans fails.
     # Ties are evaluated as a group, so reversing their internal order is safe.
     order = np.argsort(scores, kind="stable")[::-1]
     truth, ordered = target[order], scores[order]
     ends = np.r_[np.flatnonzero(ordered[1:] != ordered[:-1]), len(ordered) - 1]
-    tp = np.cumsum(truth)[ends]
+    # Accumulate counts as integers even for low-precision floating targets.
+    tp = np.cumsum(truth == 1)[ends]
     precision = tp / (ends + 1)
-    recall = tp / target.sum()
+    recall = tp / positives
     return float(np.sum(np.diff(np.r_[0, recall]) * precision))
 
 
@@ -154,11 +174,15 @@ def probability_metrics(target, probability, labels):
         or target.shape[1] != len(labels)
     ):
         raise ValueError("Invalid probability metric dimensions.")
-    if not np.isfinite(probability).all() or np.any(
-        (probability < 0) | (probability > 1)
+    if len(set(labels)) != len(labels):
+        raise ValueError("Probability metrics require unique labels.")
+    if (
+        probability.dtype.kind not in "biuf"
+        or not np.isfinite(probability).all()
+        or np.any((probability < 0) | (probability > 1))
     ):
         raise ValueError("Probabilities must be finite values in [0, 1].")
-    target, mask = observed_targets(target)
+    target, mask = _evaluation_targets(target)
     per_label = {
         name: average_precision(target[mask[:, i], i], probability[mask[:, i], i])
         for i, name in enumerate(labels)
@@ -179,7 +203,9 @@ def probability_metrics(target, probability, labels):
             name: int(mask[:, i].sum()) for i, name in enumerate(labels)
         },
         "unknown_count": int((~mask).sum()),
-        "brier_score": float(np.mean((target[mask] - probability[mask]) ** 2))
+        "brier_score": float(
+            np.mean((target[mask].astype(float) - probability[mask]) ** 2)
+        )
         if mask.any()
         else None,
     }
@@ -188,23 +214,30 @@ def probability_metrics(target, probability, labels):
 def stratified_metrics(
     rows, target, prediction, probability, labels, metric_fn, score_available=None
 ):
+    target, prediction, probability = map(np.asarray, (target, prediction, probability))
+    if len(labels) == 0:
+        raise ValueError("At least one target label is required.")
+    shape = (len(rows), len(labels))
+    if any(matrix.shape != shape for matrix in (target, prediction, probability)):
+        raise ValueError("Invalid stratified metric dimensions.")
     available = (
         np.ones(len(rows), dtype=bool)
         if score_available is None
-        else np.asarray(score_available, dtype=bool)
+        else np.asarray(score_available)
     )
-    if available.shape != (len(rows),):
-        raise ValueError("Score availability must match evaluation rows.")
+    if available.shape != (len(rows),) or not np.isin(available, [0, 1]).all():
+        raise ValueError("Score availability must match evaluation rows and be binary.")
+    available = available.astype(bool, copy=False)
     groups: dict[str, list[int]] = {}
     for i, row in enumerate(rows):
-        organism = str(row.get("organism_group", "unknown")) or "unknown"
+        organism = normalize_partition_id(row.get("organism_group")) or "unknown"
         length = len(row["sequence"])
         length_bin = (
             "<=512" if length <= 512 else "513-1022" if length <= 1022 else ">1022"
         )
         strata = ["organism:" + organism, "length:" + length_bin]
         strata.extend(
-            key + ":" + str(row.get(key) or "unknown")
+            key + ":" + (normalize_partition_id(row.get(key)) or "unknown")
             for key in ("compartment", "fragment", "isoform")
         )
         for group in strata:
@@ -286,6 +319,13 @@ def _bootstrap_draws(
             ]
 
 
+def _bootstrap_score(value):
+    score = float(value)
+    if not np.isfinite(score):
+        raise ValueError("Bootstrap F1 scores must be finite or None.")
+    return score
+
+
 def cluster_bootstrap(
     target, prediction, groups, labels, metric_fn, iterations=200, seed=1
 ):
@@ -301,11 +341,11 @@ def cluster_bootstrap(
     ):
         for key in samples:
             if metrics[key] is not None:
-                samples[key].append(metrics[key])
+                samples[key].append(_bootstrap_score(metrics[key]))
     return {
         "status": "ok" if all(samples.values()) else "insufficient_observations",
-        "iterations": iterations,
-        "seed": seed,
+        "iterations": int(iterations),
+        "seed": int(seed) if isinstance(seed, np.integer) else seed,
         "cluster_count": len(clusters),
         "percentile_95": {
             key: np.quantile(values, [0.025, 0.975]).tolist() if values else None
@@ -373,13 +413,13 @@ def paired_cluster_bootstrap(
     ):
         for key in samples:
             if a[key] is not None and b[key] is not None:
-                samples[key].append(float(b[key] - a[key]))
+                samples[key].append(_bootstrap_score(b[key]) - _bootstrap_score(a[key]))
     return {
         "status": "ok" if all(samples.values()) else "insufficient_observations",
         "direction": "B minus A",
         "cluster_count": len(clusters),
-        "iterations": iterations,
-        "seed": seed,
+        "iterations": int(iterations),
+        "seed": int(seed) if isinstance(seed, np.integer) else seed,
         "valid_iterations": {key: len(value) for key, value in samples.items()},
         "percentile_95": {
             key: np.quantile(value, [0.025, 0.975]).tolist() if value else None
