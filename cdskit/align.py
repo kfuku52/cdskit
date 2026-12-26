@@ -255,16 +255,20 @@ def _run_mafft(executable, source, output, seq_type, threads, options):
 
 @contextmanager
 def _fasta_output(path):
-    with path.open("wb") as raw:
-        if path.suffix.lower() == ".gz":
-            with gzip.GzipFile(
-                filename="", mode="wb", fileobj=raw, compresslevel=1, mtime=0
-            ) as zipped:
-                with io.TextIOWrapper(zipped, encoding="utf-8", newline="\n") as text:
-                    yield text
-        else:
-            with io.TextIOWrapper(raw, encoding="utf-8", newline="\n") as text:
-                yield text
+    if path.suffix.lower() != ".gz":
+        with open_text(path, "wt", newline="\n") as text:
+            yield text
+        return
+
+    # Keep the staging filename and wall-clock time out of the gzip header.
+    with (
+        path.open("wb") as raw,
+        gzip.GzipFile(
+            filename="", mode="wb", fileobj=raw, compresslevel=1, mtime=0
+        ) as zipped,
+        io.TextIOWrapper(zipped, encoding="utf-8", newline="\n") as text,
+    ):
+        yield text
 
 
 def _write_output(

@@ -1,3 +1,4 @@
+import bz2
 import csv
 import gzip
 import io
@@ -30,6 +31,102 @@ def test_streamed_domain_table_preserves_manifest_bytes(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.stdout", stream)
     copy_to_stdout(table)
     assert buffer.getvalue() == data
+
+
+def test_align_fasta_output_formats(tmp_path):
+    fasta = ">séquence\nACGT\n".encode()
+    source = tmp_path / "input.fa"
+    source.write_bytes(fasta)
+
+    def run(name):
+        output = tmp_path / name
+        args = ["align", "--seq_type", "dna", "-s", str(source), "-o", str(output)]
+        assert main(args) == 0
+        assert align.read_fasta(output, aligned=True) == {"séquence": "ACGT"}
+        return output.read_bytes()
+
+    assert run("plain.fa") == fasta
+    compressed = run("first.fa.gz")
+    assert compressed == run("second.fa.GZ")
+    assert compressed[3:8] == bytes(5)  # No filename or timestamp.
+    assert gzip.decompress(compressed) == fasta
+    assert bz2.decompress(run("result.fa.bz2")) == fasta
+    assert bz2.decompress(run("result.fa.BZ2")) == fasta
+
+
+def failing_stdout(monkeypatch, binary, failure="flush"):
+    stream = io.BytesIO() if binary else io.StringIO()
+    write = stream.write
+
+    def fail_write(data):
+        write(data)
+        raise OSError("stdout write failed")
+
+    def flush():
+        if stream.tell():
+            raise OSError("stdout flush failed")
+
+    if failure == "write":
+        monkeypatch.setattr(stream, "write", fail_write)
+    monkeypatch.setattr(stream, "flush", flush)
+    stdout = SimpleNamespace(buffer=stream, flush=flush) if binary else stream
+    monkeypatch.setattr("sys.stdout", stdout)
+
+
+@pytest.mark.parametrize("binary", [True, False], ids=["binary", "text"])
+@pytest.mark.parametrize("failure", ["write", "flush"])
+def test_align_stdout_failure_preserves_outputs(
+    tmp_path, monkeypatch, capsys, binary, failure
+):
+    source = put(tmp_path / "input.fa", ">a\nACGT\n")
+    report = put(tmp_path / "report.tsv", "original")
+    columns = tmp_path / "columns.tsv"
+    failing_stdout(monkeypatch, binary, failure)
+    args = [
+        "align",
+        "--seq_type",
+        "dna",
+        "-s",
+        str(source),
+        "--strategy",
+        "query_backbone",
+        "--backbone_file",
+        str(source),
+        "--backbone_report",
+        str(report),
+        "--column_map",
+        str(columns),
+        "-o",
+        "-",
+    ]
+    assert main(args) == 1
+    assert f"stdout {failure} failed" in capsys.readouterr().err
+    assert report.read_text() == "original"
+    assert set(tmp_path.iterdir()) == {source, report}
+
+
+@pytest.mark.parametrize("binary", [True, False], ids=["binary", "text"])
+def test_rpsblast_stdout_flush_failure_preserves_manifest(
+    tmp_path, monkeypatch, capsys, binary
+):
+    source = put(tmp_path / "input.fa", ">a\nMKT\n")
+    manifest = put(tmp_path / "manifest.json", "original")
+    database = SimpleNamespace(content_identity=dict)
+    monkeypatch.setattr(domain_search, "run_search", lambda *args: ([], database))
+    failing_stdout(monkeypatch, binary)
+    args = [
+        "rpsblast",
+        "--seq_type",
+        "aa",
+        "-s",
+        str(source),
+        "--manifest",
+        str(manifest),
+    ]
+    assert main(args) == 1
+    assert "stdout flush failed" in capsys.readouterr().err
+    assert manifest.read_text() == "original"
+    assert set(tmp_path.iterdir()) == {source, manifest}
 
 
 def fasta_stub(binary, source, output, seq_type, threads, options):

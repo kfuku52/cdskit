@@ -101,15 +101,18 @@ def write_table(path, header, rows, *, quoting=csv.QUOTE_MINIMAL):
 
 
 def copy_to_stdout(path):
+    """Flush the copied data before the caller commits any named outputs."""
     # Preserve the exact UTF-8/LF bytes used by file digests across platforms.
     buffer = getattr(sys.stdout, "buffer", None)
     if buffer is not None:
         sys.stdout.flush()
         with Path(path).open("rb") as source:
             shutil.copyfileobj(source, buffer)
+        buffer.flush()
     else:
         with open_text(path) as source:
             shutil.copyfileobj(source, sys.stdout)
+        sys.stdout.flush()
 
 
 @contextmanager

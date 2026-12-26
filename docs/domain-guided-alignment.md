@@ -1,7 +1,7 @@
 # Domain search and alignment
 
-Install MAFFT and NCBI BLAST+ on `PATH`. Specify the input sequence type as
-`dna`, `codon`, or `aa`. FASTA inputs and named FASTA outputs can use gzip.
+Put MAFFT on `PATH` for multiple sequence alignment and NCBI BLAST+ for domain
+searches. Specify the input sequence type as `dna`, `codon`, or `aa`.
 With `codon`, CDSKIT translates in the specified genetic code, aligns in amino
 acid space, and maps the original codons back onto that alignment. CDS lengths
 must be multiples of three. An optional `--aa_file` supplies existing
@@ -17,6 +17,31 @@ cdskit align --seq_type codon --seq_file family.fna --codon_table 1 \
 For `codon` alignments, `--mask_codons` masks partial gaps, ambiguous
 translations and stops as NNN before removing whole gap triplets. Both
 standard and query-backbone strategies use the selected genetic code.
+
+## Check FASTA output without MAFFT or BLAST+
+
+`align` reads plain, gzip and bzip2 FASTA. End the output filename with
+`.gz` for reproducible gzip or `.bz2` for bzip2. Other filenames and
+`--out_file -` produce plain FASTA.
+
+With a single record, you can check the bzip2 round trip using only CDSKIT.
+
+```bash
+printf '>sample\nACGT\n' > one.fa
+cdskit align --seq_type dna --seq_file one.fa --out_file result.fa.bz2
+cdskit align --seq_type dna --seq_file result.fa.bz2 --out_file -
+```
+
+The last command prints the original record to stdout.
+
+```text
+>sample
+ACGT
+```
+
+For `align` and `rpsblast`, only one output can use stdout. A stdout write
+or flush error leaves named outputs unchanged. A pipe may already have
+received part of the output. Use a filename for `--manifest`.
 
 ## Search for conserved domains
 
