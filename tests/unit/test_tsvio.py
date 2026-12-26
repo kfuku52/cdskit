@@ -6,6 +6,7 @@ import pytest
 
 from cdskit.tsvio import (
     TSV_REPORT_SCHEMA_VERSION,
+    _open_headered_tsv,
     json_cell,
     read_tsv,
     read_tsv_columns,
@@ -46,6 +47,46 @@ def test_width_error_uses_first_physical_line_of_record(tmp_path, read, bad_row)
 
     with pytest.raises(ValueError, match=r"at line 7: expected 2 columns, got 1\."):
         read(path, ["id"])
+
+
+@pytest.mark.parametrize("read", [read_tsv, read_tsv_columns])
+@pytest.mark.parametrize(
+    ("prefix", "line"),
+    [("", 1), ('"id"\t"multi\r\nline"\r\n1\t"a\rb"\r\n\r\n2\t', 6)],
+    ids=["header", "row"],
+)
+@pytest.mark.parametrize(
+    "bad_field",
+    [
+        '"private\r\nunfinished',
+        '"private\rcontinued"x',
+        "x" * (csv.field_size_limit() + 1),
+    ],
+    ids=["unclosed", "after-quote", "oversized"],
+)
+def test_tsv_parse_error_reports_record_start(tmp_path, read, prefix, line, bad_field):
+    path = tmp_path / "broken.tsv"
+    path.write_text(prefix + bad_field, encoding="utf-8-sig", newline="")
+    field = io.StringIO(bad_field, newline="")
+    with pytest.raises(csv.Error) as original:
+        next(csv.reader(field, delimiter="\t", strict=True))
+
+    with pytest.raises(csv.Error) as caught:
+        read(path, ["id"])
+
+    message = str(original.value)
+    assert isinstance(caught.value.__cause__, csv.Error)
+    assert str(caught.value.__cause__) == message
+    assert str(caught.value) == f"TSV parse error in {path} at line {line}: {message}"
+
+
+def test_tsv_consumer_csv_error_propagates_unchanged(tmp_path):
+    path = tmp_path / "valid.tsv"
+    path.write_bytes(b"id\n1\n")
+    failure = csv.Error("consumer failed")
+    with pytest.raises(csv.Error) as caught, _open_headered_tsv(path, None):
+        raise failure
+    assert caught.value is failure
 
 
 def test_tsv_column_projection_preserves_order_and_validates_unused_cells(tmp_path):

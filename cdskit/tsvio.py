@@ -57,11 +57,18 @@ def validate_fieldnames(
     return fieldnames
 
 
+def _next_record(reader: Reader, path: Pathish, start_line: int) -> list[str] | None:
+    try:
+        return next(reader, None)
+    except csv.Error as e:
+        raise csv.Error(f"TSV parse error in {path} at line {start_line}: {e}") from e
+
+
 def _rectangular_rows(reader: Reader, path: Pathish, width: int) -> Iterator[list[str]]:
     while True:
         # The previous record (including the header) may span physical lines.
         line_number = reader.line_num + 1
-        values = next(reader, None)
+        values = _next_record(reader, path, line_number)
         if values is None:
             return
         if not values:
@@ -81,10 +88,9 @@ def _open_headered_tsv(
 ) -> Iterator[tuple[list[str], Iterator[list[str]]]]:
     with open(path, "r", encoding="utf-8-sig", newline="") as inp:
         reader = csv.reader(inp, delimiter="\t", strict=True)
-        try:
-            fieldnames = next(reader)
-        except StopIteration:
-            raise ValueError("TSV is empty: {}".format(path)) from None
+        fieldnames = _next_record(reader, path, 1)
+        if fieldnames is None:
+            raise ValueError("TSV is empty: {}".format(path))
         fieldnames = validate_fieldnames(
             fieldnames=fieldnames,
             path=path,
