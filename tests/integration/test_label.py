@@ -8,6 +8,7 @@ import Bio.SeqIO
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
+from cdskit.cli import main as cli_main
 from cdskit.label import (
     apply_char_replacement,
     clip_label_ids,
@@ -275,3 +276,90 @@ class TestLabelMain:
         result = list(Bio.SeqIO.parse(str(output_path), "fasta"))
         assert len(result) == 1
         assert result[0].id == "prot_1"
+
+
+def _run_label(source, output, *options):
+    return cli_main(["label", "-s", str(source), "-o", str(output), *map(str, options)])
+
+
+def test_mapping_keeps_genbank_description_that_only_starts_with_id(tmp_path):
+    source = tmp_path / "in.gb"
+    output = tmp_path / "out.fa"
+    mapping = tmp_path / "map.tsv"
+    record = SeqRecord(
+        Seq("ACG"),
+        id="cat",
+        name="cat",
+        description="catalog entry",
+        annotations={"molecule_type": "DNA"},
+    )
+    Bio.SeqIO.write(record, source, "genbank")
+    mapping.write_bytes(b"old_name\tnew_name\ncat\tnew\n")
+    assert _run_label(source, output, "-if", "genbank", "--mapping-in", mapping) == 0
+    assert output.read_text() == ">new catalog entry\nACG\n"
+
+
+def test_mapping_cli_preserves_descriptions_and_roundtrips_ids(tmp_path):
+    source = tmp_path / "in.fa"
+    output = tmp_path / "out.fa"
+    mapping = tmp_path / "map.tsv"
+    source.write_bytes(b">  cat\t cat info\nACG\n>dog|1 other\nT\n")
+    mapping.write_bytes('old_name\tnew_name\ncat\t"猫""2"\n'.encode())
+    assert _run_label(source, output, "--mapping-in", mapping) == 0
+    assert (
+        output.read_text(encoding="utf-8")
+        == '>  猫"2\t cat info\nACG\n>dog|1 other\nT\n'
+    )
+
+    mapping.write_bytes('old_name\tnew_name\n"猫""2"\tcat\n'.encode())
+    restored = tmp_path / "restored.fa"
+    assert _run_label(output, restored, "--mapping_in", mapping) == 0
+    assert restored.read_text(encoding="utf-8") == source.read_text(encoding="utf-8")
+
+
+def test_mapping_cli_allows_edits_to_resolve_intermediate_ids(tmp_path):
+    source = tmp_path / "in.fa"
+    output = tmp_path / "out.fa"
+    mapping = tmp_path / "map.tsv"
+    exported = tmp_path / "export.tsv"
+    source.write_bytes(b">a\nACG\n>b\nT\n>b_1 kept\nA\n>x\nG\n")
+    mapping.write_bytes(b"old_name\tnew_name\na\tb\nx\tx long\n")
+    result = _run_label(
+        source,
+        output,
+        "--mapping_in",
+        mapping,
+        "--mapping-out",
+        exported,
+        "--replace_chars",
+        " --_",
+        "--clip_len",
+        "4",
+        "--unique",
+        "yes",
+    )
+    assert result == 0
+    assert output.read_text() == ">b_2\nACG\n>b_3\nT\n>b_1 kept\nA\n>x_lo\nG\n"
+    assert exported.read_bytes() == (
+        b"old_name\tnew_name\na\tb_2\nb\tb_3\nb_1\tb_1\nx\tx_lo\n"
+    )
+
+
+def test_malformed_mapping_cli_preserves_both_outputs(tmp_path, capsys):
+    source = tmp_path / "in.fa"
+    output = tmp_path / "out.fa"
+    mapping = tmp_path / "map.tsv"
+    exported = tmp_path / "export.tsv"
+    source.write_bytes(b">cat details\nACG\n")
+    mapping.write_bytes(b'old_name\tnew_name\ncat\t"new"junk\n')
+    output.write_bytes(b"old sequences")
+    exported.write_bytes(b"old mapping")
+    result = _run_label(
+        source, output, "--mapping-in", mapping, "--mapping_out", exported
+    )
+    assert result == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "mapping" in captured.err
+    assert output.read_bytes() == b"old sequences"
+    assert exported.read_bytes() == b"old mapping"

@@ -113,6 +113,26 @@ def validate_clip_len(clip_len):
         raise ValueError(txt.format(clip_len))
 
 
+def _apply_input_mapping(records, path):
+    from cdskit.label_mapping import _rename_record, read_label_mapping
+
+    # Replacement, clipping and --unique can still repair intermediate IDs.
+    mapping = read_label_mapping(path)
+    for record in records:
+        if record.id in mapping:
+            _rename_record(record, mapping[record.id])
+
+
+def _validate_output_ids(records):
+    from cdskit.label_mapping import _add_unique_id, _check_id_whitespace
+
+    seen: set[str] = set()
+    for record in records:
+        _add_unique_id(record.id, seen)
+    for label in seen:
+        _check_id_whitespace(label)
+
+
 def label_main(args):
     from cdskit.atomicio import validate_distinct_paths
 
@@ -134,9 +154,7 @@ def label_main(args):
     )
     original_ids = [record.id for record in records] if mapping_out else []
     if mapping_in:
-        from cdskit.label_mapping import read_label_mapping, apply_label_mapping
-
-        records = list(apply_label_mapping(records, read_label_mapping(mapping_in)))
+        _apply_input_mapping(records, mapping_in)
     validate_clip_len(args.clip_len)
     if args.replace_chars != "":
         from_chars, to_char = parse_replace_chars(args.replace_chars)
@@ -163,20 +181,12 @@ def label_main(args):
             "Non-unique sequence labels:\n{}\n".format("\n".join(nonunique_names))
         )
     if mapping_in or mapping_out:
-        output_ids = [record.id for record in records]
-        if len(set(output_ids)) != len(output_ids) or any(
-            not label for label in output_ids
-        ):
-            raise ValueError("Mapped sequence labels must be unique and nonempty")
-        if any(
-            character.isspace() for label in output_ids if label for character in label
-        ):
-            raise ValueError("Mapped sequence labels must not contain whitespace")
+        _validate_output_ids(records)
     if mapping_out:
         from cdskit.atomicio import atomic_output_paths
         from cdskit.label_mapping import write_label_mapping
 
-        mapping = dict(zip(original_ids, output_ids, strict=True))
+        mapping = dict(zip(original_ids, (r.id for r in records), strict=True))
         if len(mapping) != len(original_ids):
             raise ValueError("Mapping export requires unique original IDs")
         with atomic_output_paths([args.outfile, mapping_out]) as paths:
