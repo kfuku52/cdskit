@@ -121,13 +121,19 @@ def _temporary_prefix(destination: Path) -> str:
     return f".{destination.name}."
 
 
-def _temporary_path(destination: Path, suffix: str) -> Path:
+def _prepare_destination(destination: Path) -> Path:
     parent = destination.parent
-    # mkstemp uses abspath, which would collapse '..' before following symlinks.
-    if ".." in parent.parts:
-        parent = parent.resolve(strict=True)
+    parent.mkdir(parents=True, exist_ok=True)
+    # Bind staging, publication and rollback to the same directory before yielding.
+    # Resolve symlinks before '..', but replace a final symlink itself.
+    return parent.resolve(strict=True) / destination.name
+
+
+def _temporary_path(destination: Path, suffix: str) -> Path:
     fd, name = tempfile.mkstemp(
-        prefix=_temporary_prefix(destination), suffix=suffix, dir=str(parent)
+        prefix=_temporary_prefix(destination),
+        suffix=suffix,
+        dir=str(destination.parent),
     )
     temporary = Path(name)
     try:
@@ -157,12 +163,11 @@ def atomic_output_path(path: Pathish) -> Iterator[str]:
     """Yield a same-directory temporary path and atomically replace *path*."""
 
     destination = Path(path)
-    normalized_destination = normalized_path(destination)
-    if normalized_destination in _ACTIVE_STAGED_PATHS:
+    validate_output_paths([destination])
+    destination = _prepare_destination(destination)
+    if os.path.normcase(destination) in _ACTIVE_STAGED_PATHS:
         yield str(destination)
         return
-    validate_output_paths([destination])
-    destination.parent.mkdir(parents=True, exist_ok=True)
     suffix = destination.suffix if destination.suffix.lower() in (".gz", ".bz2") else ""
     temporary = _temporary_path(destination, f".tmp{suffix}")
     try:
@@ -188,13 +193,16 @@ def atomic_output_paths(paths: Iterable[Pathish]) -> Iterator[list[str]]:
     temporary_paths: list[Path] = []
     backup_paths: list[Path | None] = []
     try:
-        for destination in destinations:
-            destination.parent.mkdir(parents=True, exist_ok=True)
+        for index, path in enumerate(destinations):
+            destination = _prepare_destination(path)
+            destinations[index] = destination
             temporary_paths.append(
                 _temporary_path(destination, f".tmp{destination.suffix}")
             )
         _validate_staged_names(destinations, temporary_paths)
-        normalized_temporary_paths = {normalized_path(path) for path in temporary_paths}
+        normalized_temporary_paths = {
+            os.path.normcase(path) for path in temporary_paths
+        }
         _ACTIVE_STAGED_PATHS.update(normalized_temporary_paths)
         try:
             yield [str(path) for path in temporary_paths]

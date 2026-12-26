@@ -8,6 +8,89 @@ import pytest
 from cdskit import atomicio
 
 
+@pytest.mark.parametrize("multiple", [False, True])
+def test_relative_output_survives_chdir(tmp_path, monkeypatch, multiple):
+    other = tmp_path / "other"
+    other.mkdir()
+    (tmp_path / "report").write_text("old")
+    (other / "report").write_text("unrelated")
+    monkeypatch.chdir(tmp_path)
+    if multiple:
+        with atomicio.atomic_output_paths(["report", "extra"]) as (report, extra):
+            Path(report).write_text("new")
+            with atomicio.atomic_output_path(Path(extra).name) as nested:
+                assert nested == extra
+                monkeypatch.chdir(other)
+                Path(nested).write_text("extra")
+        assert (tmp_path / "extra").read_text() == "extra"
+    else:
+        with atomicio.atomic_output_path("report") as report:
+            Path(report).write_text("new")
+            monkeypatch.chdir(other)
+    assert (tmp_path / "report").read_text() == "new"
+    assert (other / "report").read_text() == "unrelated"
+    assert list(other.iterdir()) == [other / "report"]
+
+
+@pytest.mark.parametrize("multiple", [False, True])
+def test_retargeted_parent_does_not_redirect_staged_output(tmp_path, multiple):
+    original, other = tmp_path / "original", tmp_path / "other"
+    original.mkdir()
+    other.mkdir()
+    parent = tmp_path / "parent"
+    report = original / "report"
+    try:
+        parent.symlink_to(original, target_is_directory=True)
+        report.symlink_to("target")
+    except OSError:
+        pytest.skip("Symlinks unavailable")
+    (original / "target").write_text("target")
+    (other / "report").write_text("unrelated")
+    destination = parent / "report"
+    context = (
+        atomicio.atomic_output_paths([destination])
+        if multiple
+        else atomicio.atomic_output_path(destination)
+    )
+    with context as stage:
+        Path(stage[0] if multiple else stage).write_text("new")
+        parent.unlink()
+        parent.symlink_to(other, target_is_directory=True)
+    assert not report.is_symlink()
+    assert report.read_text() == "new"
+    assert (original / "target").read_text() == "target"
+    assert (other / "report").read_text() == "unrelated"
+    assert set(original.iterdir()) == {report, original / "target"}
+
+
+def test_rollback_stays_in_original_directory_after_chdir(tmp_path, monkeypatch):
+    original, other = tmp_path / "original", tmp_path / "other"
+    original.mkdir()
+    other.mkdir()
+    (original / "report").write_text("old")
+    (other / "report").write_text("unrelated")
+    monkeypatch.chdir(original)
+    replace = os.replace
+
+    def fail_second_install(src, dst):
+        if Path(dst).name == "second":
+            monkeypatch.chdir(other)
+            raise OSError("second install failed")
+        replace(src, dst)
+
+    monkeypatch.setattr(atomicio.os, "replace", fail_second_install)
+    with (
+        pytest.raises(OSError, match="second install failed"),
+        atomicio.atomic_output_paths(["report", "second"]) as stages,
+    ):
+        for stage in stages:
+            Path(stage).write_text("new")
+    assert (original / "report").read_text() == "old"
+    assert (other / "report").read_text() == "unrelated"
+    for directory in (original, other):
+        assert list(directory.iterdir()) == [directory / "report"]
+
+
 @pytest.mark.parametrize(
     ("first_name", "second_name"),
     [("report.tsv", "REPORT.tsv"), ("caf\u00e9.tsv", "cafe\u0301.tsv")],
