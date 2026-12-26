@@ -1,5 +1,6 @@
 """Bounded codon-position copies and multi-output compatibility."""
 
+import sys
 import weakref
 
 import Bio.SeqIO
@@ -52,7 +53,7 @@ def test_public_split_preserves_metadata_and_source_sequence(sequence):
 
 def test_main_releases_fasta_records_during_write(tmp_path, mock_args, monkeypatch):
     originals = [annotated_record(seq_id=f"record{i}") for i in range(5)]
-    monkeypatch.setattr(split, "read_seqs", lambda **kwargs: originals)
+    monkeypatch.setattr(split, "iter_seq_chunks", lambda **kwargs: iter([originals]))
     previous_refs = []
     calls = []
     write_seqs = Bio.SeqIO.write
@@ -84,6 +85,42 @@ def test_main_releases_fasta_records_during_write(tmp_path, mock_args, monkeypat
     assert all(reference() is None for reference in previous_refs)
     assert all(len(record.features) == 1 for record in originals)
     assert all(record.annotations["molecule_type"] == "DNA" for record in originals)
+
+
+@pytest.mark.parametrize("outseqformat", ["fasta", "fasta-2line"])
+def test_main_releases_input_batches_before_eof(
+    tmp_path, mock_args, monkeypatch, outseqformat
+):
+    refs = []
+
+    def chunks(**kwargs):
+        for i in range(5):
+            assert all(ref() is None for ref in refs[:-1])
+            record = annotated_record(seq_id=f"record{i}")
+            refs.append(weakref.ref(record))
+            yield [record]
+
+    monkeypatch.setattr(split, "iter_seq_chunks", chunks)
+    split.split_main(mock_args(prefix=str(tmp_path / "out"), outseqformat=outseqformat))
+
+    assert len(refs) == 5
+    assert all(ref() is None for ref in refs)
+
+
+def test_length_validation_leaves_unrelated_stderr_visible(
+    tmp_path, mock_args, write_fasta, monkeypatch, capsys
+):
+    source = write_fasta(tmp_path / "input.fa", [("valid", "ATG")])
+    validate = split.stop_if_not_multiple_of_three
+
+    def validate_with_message(*args, **kwargs):
+        sys.stderr.write("unrelated diagnostic\n")
+        validate(*args, **kwargs)
+
+    monkeypatch.setattr(split, "stop_if_not_multiple_of_three", validate_with_message)
+    split.split_main(mock_args(seqfile=str(source), prefix=str(tmp_path / "out")))
+
+    assert capsys.readouterr().err.startswith("unrelated diagnostic\n")
 
 
 @pytest.mark.parametrize(

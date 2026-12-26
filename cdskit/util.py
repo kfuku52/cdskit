@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from operator import itemgetter
-from typing import Any, TypeVar
+from typing import IO, Any, TypeVar
 
 import Bio.Data.CodonTable
 import Bio.Seq
@@ -415,12 +415,16 @@ def write_transformed_seqs(
     _write_named(projected, outfile, outseqformat)
 
 
-def stop_if_not_multiple_of_three(records: Sequence[SeqRecord]) -> None:
+def stop_if_not_multiple_of_three(
+    records: Sequence[SeqRecord], *, diagnostics: IO[str] | None = None
+) -> None:
+    if diagnostics is None:
+        diagnostics = sys.stderr
     has_non_triplet_sequence = False
     for record in records:
         if len(record) % 3 != 0:
             txt = "Sequence length is not multiple of three: {}\n".format(record.id)
-            sys.stderr.write(txt)
+            diagnostics.write(txt)
             has_non_triplet_sequence = True
     if has_non_triplet_sequence:
         txt = (

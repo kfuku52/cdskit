@@ -4,6 +4,11 @@
 DNA sequence to three separate files. Each sequence length must be divisible
 by three, including gaps. Sequences can have different lengths.
 
+For `fasta` and `fasta-2line` output, `split` reads the input once in batches,
+including from standard input. It stages all three files and replaces the
+destinations only after the entire input passes validation. Sequence counts
+are reported once for the input and once per output.
+
 ## Example
 
 ### Command
