@@ -28,13 +28,6 @@ def _group_members(groups, rows):
     return members
 
 
-def _evaluation_targets(target):
-    # Check before observed_targets converts to float32 and drops imaginary parts.
-    if np.iscomplexobj(target):
-        raise ValueError("Observed targets must be binary; use NaN for unknown.")
-    return observed_targets(target)
-
-
 def _bootstrap_inputs(target, predictions, groups, labels, iterations):
     if (
         isinstance(iterations, (bool, np.bool_))
@@ -54,7 +47,7 @@ def _bootstrap_inputs(target, predictions, groups, labels, iterations):
         )
     # Validate the full population before resampling: a bad row might otherwise
     # escape validation when no draw happens to contain it.
-    _evaluation_targets(target)
+    observed_targets(target)
     if any(not np.isin(prediction, [0, 1]).all() for prediction in predictions):
         raise ValueError("Bootstrap predictions must be binary.")
     return target, predictions, _group_members(groups, len(target))
@@ -182,7 +175,7 @@ def probability_metrics(target, probability, labels):
         or np.any((probability < 0) | (probability > 1))
     ):
         raise ValueError("Probabilities must be finite values in [0, 1].")
-    target, mask = _evaluation_targets(target)
+    target, mask = observed_targets(target)
     per_label = {
         name: average_precision(target[mask[:, i], i], probability[mask[:, i], i])
         for i, name in enumerate(labels)

@@ -6,23 +6,59 @@ negative label lists; JSON evidence uses the string ``unknown``.
 
 import numpy as np
 
+_BINARY_TARGET_ERROR = "Observed targets must be binary; use NaN for unknown."
+
+
+def _float32_targets(values, *, has_hidden=False):
+    if values.size == 0:
+        return np.empty(values.shape, dtype=np.float32)
+
+    def real_part(value):
+        # Only a hidden placeholder can justify complex promotion of real labels.
+        if not has_hidden or np.any(value.imag != 0):
+            raise ValueError(_BINARY_TARGET_ERROR)
+        return value.real
+
+    if np.iscomplexobj(values):
+        values = real_part(values)
+    elif values.dtype == object:
+        # NumPy complex scalars in object arrays can also cast with only a warning.
+        values = values.copy()
+        for i, value in enumerate(values.flat):
+            if isinstance(value, np.ndarray) and value.ndim == 0:
+                value = value.item()
+            if isinstance(value, (complex, np.complexfloating)):
+                values.flat[i] = real_part(value)
+    try:
+        return np.asarray(values, dtype=np.float32)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(_BINARY_TARGET_ERROR) from exc
+
 
 def observed_targets(target, observation_mask=None):
     """Return finite targets and a boolean observation mask without imputing truth."""
-    values = np.asarray(target, dtype=np.float32)
-    if values.ndim != 2:
+    raw = np.asarray(target)
+    if raw.ndim != 2:
         raise ValueError("Targets must be a two-dimensional matrix.")
-    if values.shape[1] == 0:
+    if raw.shape[1] == 0:
         raise ValueError("At least one target label is required.")
-    mask = ~np.isnan(values)
-    if observation_mask is not None:
+    if raw.dtype.kind in "SU" and not isinstance(target, np.ndarray):
+        # Preserve mixed rows such as [True, "0"] without stringifying booleans.
+        raw = np.asarray(target, dtype=object)
+    if observation_mask is None:
+        values = _float32_targets(raw)
+    else:
         supplied = np.asarray(observation_mask)
-        if supplied.shape != values.shape or supplied.dtype != np.bool_:
+        if supplied.shape != raw.shape or supplied.dtype != np.bool_:
             raise ValueError("Observation mask must be boolean and match target shape.")
-        mask &= supplied
+        values = np.full(raw.shape, np.nan, dtype=np.float32)
+        values[supplied] = _float32_targets(
+            raw[supplied], has_hidden=not supplied.all()
+        )
+    mask = ~np.isnan(values)
     if not np.isin(values[mask], [0, 1]).all():
-        raise ValueError("Observed targets must be binary; use NaN for unknown.")
-    return np.where(mask, values, 0).astype(np.float32), mask
+        raise ValueError(_BINARY_TARGET_ERROR)
+    return np.where(mask, values, np.float32(0)), mask
 
 
 def require_observed(target, name, each_label=False):

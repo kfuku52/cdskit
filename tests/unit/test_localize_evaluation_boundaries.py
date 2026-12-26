@@ -15,6 +15,7 @@ from cdskit.localize_evaluation import (
     probability_metrics,
     stratified_metrics,
 )
+from cdskit.localize_labels import observed_targets
 
 
 @pytest.mark.parametrize("dtype", [np.uint8, float])
@@ -285,12 +286,60 @@ def test_brier_score_squares_small_errors_in_double_precision():
     assert result["brier_score"] == float(p[0, 0]) ** 2
 
 
-def test_nonreal_targets_cannot_silently_become_binary():
-    target = np.array([[1 + 2j]])
+@pytest.mark.parametrize(
+    "target",
+    [
+        np.array([[1 + 0j]]),
+        np.array([[1 + 2j]]),
+        np.array([[1 + 2j]], dtype=object),
+        np.array([[np.complex64(1 + 2j)]], dtype=object),
+        np.array([[np.array(1 + 1e-80j)]], dtype=object),
+        np.array([["1+2j"]]),
+        np.array([["1+2j"]], dtype=object),
+    ],
+)
+def test_nonreal_targets_cannot_silently_become_binary(target):
+    with pytest.raises(ValueError, match="binary"):
+        observed_targets(target)
     with pytest.raises(ValueError, match="binary"):
         probability_metrics(target, [[1]], ["x"])
     with pytest.raises(ValueError, match="binary"):
         cluster_bootstrap(target, [[1]], [0], ["x"], compute_multilabel_metrics)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        np.array([[1, 2j]]),
+        np.array([[1, 2j]]).astype(object),
+        np.array([[1, 2j]], dtype=object),
+        np.array([["1", "unknown"]]),
+        np.array([["1", object()]], dtype=object),
+    ],
+)
+def test_masked_placeholders_are_ignored_before_coercion(target):
+    values, mask = observed_targets(target, [[True, False]])
+    np.testing.assert_array_equal(values, [[1, 0]])
+    np.testing.assert_array_equal(mask, [[True, False]])
+    with pytest.raises(ValueError, match="binary"):
+        observed_targets(target, [[False, True]])
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        np.array([[1 - 1e-8, 0, np.nan]]),
+        np.array([["0.99999999", "0", "nan"]]),
+        np.array([[1 - 1e-8, "0", np.nan]], dtype=object),
+        [[True, "0", np.nan]],
+    ],
+)
+def test_observed_targets_keep_float32_coercion(target):
+    values, mask = observed_targets(target)
+    assert values.dtype == np.float32
+    assert mask.dtype == np.bool_
+    np.testing.assert_array_equal(values, [[1, 0, 0]])
+    np.testing.assert_array_equal(mask, [[True, True, False]])
 
 
 @pytest.mark.parametrize("column", range(3))
