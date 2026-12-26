@@ -2,6 +2,8 @@
 
 import gzip
 import io
+import operator
+from contextlib import closing
 
 
 class CodingGffStream(io.TextIOBase):
@@ -14,6 +16,22 @@ class CodingGffStream(io.TextIOBase):
         self.lines = self._lines()
 
     def _lines(self):
+        # An unterminated last input row can precede rows from a later pass.
+        # Add a separator only if another retained row actually follows.
+        unterminated = ""
+        with closing(self._rows()) as rows:
+            for row in rows:
+                if unterminated:
+                    yield unterminated + "\n"
+                    unterminated = ""
+                if row.endswith("\n"):
+                    yield row
+                else:
+                    unterminated = row
+            if unterminated:
+                yield unterminated
+
+    def _rows(self):
         alignment = {
             "match",
             "match_part",
@@ -60,13 +78,31 @@ class CodingGffStream(io.TextIOBase):
                     yield line
             inspected.update(pending)
 
+    def _ensure_open(self):
+        if self.closed:
+            raise ValueError("I/O operation on closed file.")
+
+    def readable(self):
+        self._ensure_open()
+        return True
+
     def read(self, size=-1):
+        return self._read(size, one_line=False)
+
+    def readline(self, size=-1):
+        return self._read(size, one_line=True)
+
+    def _read(self, size, *, one_line):
+        self._ensure_open()
+        size = -1 if size is None else operator.index(size)
         if size == 0:
             return ""
         pieces = [self.pending]
         length = len(self.pending)
         self.pending = ""
         while size < 0 or length < size:
+            if one_line and length:
+                break
             line = next(self.lines, "")
             if not line:
                 break
@@ -78,6 +114,7 @@ class CodingGffStream(io.TextIOBase):
         return result
 
     def seek(self, offset, whence=0):
+        self._ensure_open()
         if offset != 0 or whence != 0:
             raise io.UnsupportedOperation("Only rewinding is supported")
         self.lines.close()
@@ -86,6 +123,7 @@ class CodingGffStream(io.TextIOBase):
         return 0
 
     def __iter__(self):
+        self._ensure_open()
         # The fallback parser requests complete lines after rewinding.
         if self.pending:
             raise io.UnsupportedOperation("Rewind before line iteration")

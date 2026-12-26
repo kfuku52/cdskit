@@ -7,6 +7,7 @@ never joined. Work on encoded text so existing escapes stay unchanged.
 
 import gzip
 import re
+from collections import Counter
 
 from cdskit.provenance import file_digest as file_sha256
 from cdskit.gff_attributes import iter_gtf_fields
@@ -226,22 +227,27 @@ def normalise_line(line, path, line_number, changes):
         raise ValueError(f"{path}:{line_number}: {error}") from error
     if parts[8] == before and not trailing_empty:
         return line
+    # Only repaired fields should identify the change. Count repeated fields
+    # so a repair matching an existing encoded value is still visible.
+    changed = Counter(parts[8].split(";")) - Counter(before.split(";"))
+    repaired = ";".join(changed)
     reason = (
         "canonicalised_gwh_confidence_flag"
-        if "gwh_gene_confidence=HC" in parts[8]
-        and re.search(r"(?:^|;)HC(?:;|$)", before)
+        if "gwh_gene_confidence=HC" in changed
         else "escaped_geneious_repeat_note_semicolon"
-        if "note=Geneious type: Repeat" in before and parts[2].lower() == "misc_feature"
+        if "note=Geneious type: Repeat" in repaired
+        and parts[2].lower() == "misc_feature"
         else "escaped_NAP_metadata_semicolon"
-        if re.search(r"(?:^|;)Note=[^;]*nucleosome", before) and "%3B" in parts[8]
+        if re.search(r"(?:^|;)Note=[^;]*nucleosome", repaired) and "%3B" in repaired
         else "escaped_uniprot_Note_semicolon"
-        if re.search(r"(?:^|;)Note=[^;]*RecName: Full=", before)
+        if re.search(r"(?:^|;)Note=[^;]*RecName: Full=", repaired)
         else "canonicalised_augustus_metadata_separator"
         if parts[1].lower() == "augustus"
+        and re.search(r"(?:^|;)(?:Name|Blast2Go)=", repaired)
         else "escaped_description_linkage_semicolon"
         if re.search(r"(?:description|Note)=[^;]*\d+,\d+;\d+,\d+-[A-Za-z]", before)
         else "escaped_description_metadata_semicolon"
-        if "description=" in before and "description=" in parts[8]
+        if re.search(r"(?:^|;)\s*description=", repaired)
         else "escaped_maker_note_balanced_semicolon"
         if parts[1].lower() == "maker" and parts[2].lower() == "mrna"
         else "escaped_funannotate_metadata_semicolon"

@@ -56,18 +56,18 @@ def ordered_annotated_blocks(rows, gene_id):
     attributes = []
     for *_coords, text in rows:
         fields: dict[str, str] = {}
+        structural: dict[str, str] = {}
         for field in str(text).split(";"):
             if "=" in field:
                 key, value = field.split("=", 1)
-                # Only attributes that control block interpretation must be
-                # unambiguous. Public GFFs may repeat free-text annotations
-                # (for example AltName) within one feature line.
+                # Ignore key padding only for structural conflicts. Keep the
+                # original keys for exemptions and allow repeated free text.
+                name = key.strip()
                 if (
-                    key in STRUCTURAL_GFF_ATTRIBUTES
-                    and key in fields
-                    and fields[key] != value
+                    name in STRUCTURAL_GFF_ATTRIBUTES
+                    and structural.setdefault(name, value) != value
                 ):
-                    raise ValueError(f"Conflicting GFF attribute {key} for {gene_id}")
+                    raise ValueError(f"Conflicting GFF attribute {name} for {gene_id}")
                 fields[key] = value
         attributes.append(fields)
     declared, slippage = [], []
@@ -79,6 +79,10 @@ def ordered_annotated_blocks(rows, gene_id):
         slippage.append("ribosomal slippage" in exceptions)
     source_overlap = [has_source_overlap_marker(text) for *_coords, text in rows]
     pseudogene = [attr.get("pseudo", "").lower() == "true" for attr in attributes]
+    if any(source_overlap) and (
+        not all(source_overlap) or any(declared) or any(slippage) or any(pseudogene)
+    ):
+        raise ValueError(f"Incomplete or mixed source-overlap annotation for {gene_id}")
     if any(pseudogene):
         if not all(pseudogene) or any(declared):
             raise ValueError(f"Incomplete or mixed pseudogene annotation for {gene_id}")
@@ -106,10 +110,6 @@ def ordered_annotated_blocks(rows, gene_id):
             coordinates, gene_id, allow_overlap=True
         ), "ribosomal-slippage"
     if any(source_overlap):
-        if not all(source_overlap) or any(declared) or any(slippage) or any(pseudogene):
-            raise ValueError(
-                f"Incomplete or mixed source-overlap annotation for {gene_id}"
-            )
         identities = {(a.get("ID", ""), a.get("Parent", "")) for a in attributes}
         if len(identities) != 1 or not next(iter(identities))[0]:
             raise ValueError(
