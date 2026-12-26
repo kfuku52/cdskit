@@ -2,6 +2,8 @@
 Tests for cdskit plot command.
 """
 
+from xml.etree import ElementTree
+
 import Bio.SeqIO
 import pytest
 from Bio.Seq import Seq
@@ -389,3 +391,61 @@ class TestPlotMain:
         with pytest.raises(ValueError) as exc_info:
             plot_main(args)
         assert "Invalid --mode" in str(exc_info.value)
+
+
+def _protein_labels(source, *options):
+    output = source.with_suffix(".svg")
+    args = ["plot", "--mode", "msa", "--seq_type", "protein", "-s", str(source)]
+    assert main([*args, *options, "-o", str(output)]) == 0
+    return ElementTree.parse(output).findall(".//{*}text")
+
+
+def test_protein_literal_labels_and_shortening_collisions(tmp_path):
+    ref = "$x_1$"
+    title = r"Samples $\notmath$ & <controls>"
+    # Tab format allows a literal ID to match even a numbered abbreviation.
+    short = [ref, r"\$tip", "shared_prefix…same_end", "1 shared_prefix…sam"]
+    long = [f"shared_prefix_ancestor_{i}_same_end" for i in (1, 2)]
+    source = tmp_path / "in.tab"
+    source.write_text("".join(f"{key}\tA\n" for key in [*long, *short]))
+    labels = _protein_labels(
+        source, "--in_seq_format", "tab", "--reference", ref, "--title", title
+    )
+    texts = [t.text for t in labels]
+    assert title in texts
+    assert any(text and text.startswith(f"Reference  {ref} ") for text in texts)
+    assert all(texts.count(key) == 1 for key in short)
+    assert len({text for text in texts if text and "shared_prefix" in text}) == 4
+
+
+def test_protein_adjacent_highlights_do_not_overlap(tmp_path, write_fasta):
+    source = write_fasta(tmp_path / "in.fa", [("a", "-" * 998 + "AAA")])
+    labels = _protein_labels(
+        source, "--hide_all_gap", "--highlight_sites", "999,1000,1001"
+    )
+    ticks = [t for t in labels if t.text and t.text.isdigit()]
+    assert [t.text for t in ticks] == ["999", "1000", "1001"]
+    assert len({t.get("x") for t in ticks}) == 3
+    # At the default cell width all three numbers intersect on a single line.
+    assert len({t.get("y") for t in ticks}) == 3
+
+
+def test_protein_wrapped_coordinates_with_gaps(tmp_path, write_fasta):
+    source = write_fasta(
+        tmp_path / "in.fa", [("ref", "-A-.C-D--.F"), ("tip", "XA--C---G-F")]
+    )
+    options = ["--reference", "ref", "--highlight_sites", "3,4"]
+    labels = _protein_labels(source, "--hide_all_gap", "--wrap", "2", *options)
+    ticks = [t for t in labels if t.text and t.text.isdigit()]
+    # Each block has two visible columns. Only the second has a reference
+    # residue in blocks one and three.
+    left, right = sorted({t.get("x") for t in ticks}, key=float)
+    assert [t.text for t in ticks if t.get("x") == left] == ["1", "5", "2", "9"]
+    assert [t.text for t in ticks if t.get("x") == right] == [
+        "2",
+        "1",
+        "7",
+        "3",
+        "11",
+        "4",
+    ]

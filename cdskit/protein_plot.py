@@ -1,8 +1,10 @@
 """Protein MSA with per-residue marginal posterior bars."""
 
+from collections import Counter
 import csv
 import io
 import math
+from typing import NamedTuple
 
 import numpy as np
 from matplotlib.backends.backend_pdf import PdfPages
@@ -45,9 +47,13 @@ def _fill_alpha(colors):
 
 def _display_names(sequences):
     labels = [k if len(k) <= 24 else k[:13] + "…" + k[-8:] for k in sequences]
-    if len(set(labels)) != len(labels):
-        # If shortening erased the only difference, retain the FASTA row index.
-        labels = [f"{i} {label[:17]}" for i, label in enumerate(labels, 1)]
+    counts = Counter(labels)
+    for i, key in enumerate(sequences):
+        # Only number shortened IDs that collide. Keep short IDs literal.
+        if labels[i] != key and counts[labels[i]] > 1:
+            labels[i] = f"{i + 1} {labels[i][:17]}"
+            while labels[i] in counts:
+                labels[i] = "#" + labels[i]
     return labels
 
 
@@ -137,6 +143,48 @@ def _coordinates(sequences, args):
     return coords, targets, columns
 
 
+class _Tick(NamedTuple):
+    x: int
+    level: int
+    marked: bool
+    half_width: float
+
+
+def _text_width(text, size, weight="bold"):
+    font = FontProperties(weight=weight, size=size)
+    advance, _, _ = TextToPath().get_text_width_height_descent(text, font, False)
+    return advance * DPI / 72
+
+
+def _ticks(columns, previous, coords, targets, digit_width):
+    marked = {x for x, i in enumerate(columns) if coords.get(i) in targets}
+    ticks = marked | {
+        x for x in range(0, len(columns), 10) if marked.isdisjoint(range(x - 3, x + 4))
+    }
+    # A highlight can displace a regular tick, but a jump needs its own label.
+    for x, i in enumerate(columns):
+        if i != previous + 1:
+            ticks.update((0, x))
+        previous = i
+    if not any(columns[x] in coords for x in ticks):
+        # All regular ticks can land in gaps of the reference.
+        for x, i in enumerate(columns):
+            if i in coords:
+                ticks.add(x)
+                break
+
+    # Place each label on the first free line, in cell units. The MSA
+    # coordinate has at least as many digits as its reference coordinate.
+    edges: list[float] = []
+    for x in sorted(ticks):
+        half = len(str(columns[x] + 1)) * digit_width / 2
+        level = next((j for j, edge in enumerate(edges) if edge < x - half), len(edges))
+        if level == len(edges):
+            edges.append(0)
+        edges[level] = x + half
+        yield _Tick(x, level, x in marked, half)
+
+
 def _segments(pp, colors=MUTED):
     order = np.argsort(-pp, kind="stable")
     keep = [i for i in order if pp[i] >= 0.02]
@@ -206,23 +254,24 @@ def _cell(ax, x, y, residue, pp, size, colors, bars, fills):
     )
 
 
-def _block(ax, columns, seqs, pp, coords, targets, reference, size, colors):
+def _block(ax, columns, seqs, names, pp, coords, ticks, reference, size, colors):
     ax.set_axis_off()
-    ax.set_ylim(len(seqs), -2 if reference else -1)
+    levels = 1 + max(t.level for t in ticks)
+    ax.set_ylim(len(seqs), -2 * levels if reference else -levels)
 
     def label(x, y, text, color=INK, **kwargs):
         ax.text(x, y, text, color=color, va="center", fontsize=size * 0.83, **kwargs)
 
-    msa_y = -1.5 if reference else -0.5
-    label(-1.5, msa_y, "MSA", ha="right")
+    msa_y = -levels - 0.5 if reference else -0.5
+    label_x = min(-1.5, min(t.x - t.half_width for t in ticks))
+    label(label_x, msa_y, "MSA", ha="right")
     if reference:
-        label(-1.5, -0.55, "Reference", ha="right")
+        label(label_x, -0.55, "Reference", ha="right")
     bars: list[list[tuple[float, float]]] = []
     fills: list[str] = []
-    names = _display_names(seqs)
     for row, (key, seq) in enumerate(seqs.items()):
         name = names[row]
-        label(-0.45, row + 0.5, name, ha="right", weight="bold")
+        label(-0.45, row + 0.5, name, ha="right", weight="bold", parse_math=False)
         matrix = pp.get(key)
         for x, i in enumerate(columns):
             _cell(
@@ -248,15 +297,14 @@ def _block(ax, columns, seqs, pp, coords, targets, reference, size, colors):
             ),
             autolim=False,
         )
-    marked = [x for x, i in enumerate(columns) if coords.get(i) in targets]
-    for x, i in enumerate(columns):
-        target = x in marked
-        if target or (x % 10 == 0 and all(abs(x - m) >= 4 for m in marked)):
-            color = ACCENT if target else "#526980"
-            label(x + 0.5, msa_y, str(i + 1), color, ha="center")
-            if reference and i in coords:
-                label(x + 0.5, -0.55, str(coords[i]), color, ha="center", weight="bold")
-        if target:
+    for x, level, marked, _ in ticks:
+        i = columns[x]
+        color = ACCENT if marked else "#526980"
+        label(x + 0.5, msa_y - level, str(i + 1), color, ha="center")
+        if reference and i in coords:
+            ref_y = -0.55 - level
+            label(x + 0.5, ref_y, str(coords[i]), color, ha="center", weight="bold")
+        if marked:
             ax.add_patch(
                 Rectangle(
                     (x, 0),
@@ -290,50 +338,72 @@ def protein_msa(
     coords, targets, columns = _coordinates(seqs, args)
     colors = get_aa_palette(getattr(args, "aa_palette", None))
     size, cell_width = _cell_metrics(row_height)
-    label_width = max(round(185 * size / 9), label_width)
+    names = _display_names(seqs)
+    widest = max(_text_width(name, size * 0.83) for name in names)
+    label_width = max(
+        round(185 * size / 9), label_width, math.ceil(widest + cell_width)
+    )
     block_width = min(wrap, len(columns)) * cell_width
     width = max(845, width, label_width + 24 + block_width)
-    block_height = (len(seqs) + (2 if args.reference else 1)) * row_height
-    stride = block_height + row_height
-    blocks = [columns[i : i + wrap] for i in range(0, len(columns), wrap)]
-    header = 93
-    per_page = (
-        max(1, (height - header) // stride) if plotformat == "pdf" else len(blocks)
+    digit_width = _text_width("0", size * 0.83) / cell_width
+    title = args.title or "Protein alignment"
+    extra = 24 * title.count("\n")
+    pages: list[list] = [[]]
+    top = header = 93 + extra
+    for start in range(0, len(columns), wrap):
+        subset = columns[start : start + wrap]
+        previous = columns[start - 1] if start else -1
+        ticks = list(_ticks(subset, previous, coords, targets, digit_width))
+        levels = 1 + max(t.level for t in ticks)
+        block_height = (len(seqs) + levels * (2 if args.reference else 1)) * row_height
+        stride = block_height + row_height
+        if plotformat == "pdf" and pages[-1] and top + stride > height:
+            pages.append([])
+            top = header
+        pages[-1].append((top, block_height, subset, ticks))
+        top += stride
+        height = max(height, top)
+        edge = max(t.x + 0.5 + t.half_width for t in ticks)
+        width = max(width, label_width + math.ceil(edge * cell_width))
+
+    count = len(pages)
+    subtitle = f"Reference  {args.reference}     " if args.reference else ""
+    subtitle += (
+        "Letters show the highest PP. Bars show posterior shares."
+        if pp
+        else "Observed amino acids"
     )
-    per_page = min(len(blocks), per_page)
-    height = max(height, header + per_page * stride)
+    title_width = max(_text_width(line, 13) for line in title.split("\n"))
+    if count > 1:
+        title_width += 22 + _text_width(f"{count} / {count}", 9, "normal")
+    width = max(
+        width, 44 + math.ceil(max(title_width, _text_width(subtitle, 8, "normal")))
+    )
     if max(width, height) > 20000:
         raise ValueError(
             "Protein plot exceeds 20,000 pixels. Reduce rows or wrap, or use PDF."
         )
 
-    def page(start):
+    def page(index):
         fig = Figure(figsize=(width / DPI, height / DPI), dpi=DPI)
 
         def heading(x, y, txt, **kwargs):
             fig.text(x / width, 1 - y / height, txt, va="top", color=INK, **kwargs)
 
-        heading(22, 13, args.title or "Protein alignment", fontsize=13, weight="bold")
-        count = math.ceil(len(blocks) / per_page)
+        heading(22, 13, title, fontsize=13, weight="bold", parse_math=False)
         heading(
             width - 22,
             17,
-            f"{start // per_page + 1} / {count}" if count > 1 else "",
+            f"{index + 1} / {count}" if count > 1 else "",
             ha="right",
             fontsize=9,
         )
-        subtitle = f"Reference  {args.reference}     " if args.reference else ""
-        subtitle += (
-            "Letters show the highest PP. Bars show posterior shares."
-            if pp
-            else "Observed amino acids"
-        )
-        heading(22, 40, subtitle, fontsize=8)
+        heading(22, 40 + extra, subtitle, fontsize=8, parse_math=False)
         legend_x, spacing = 28, 26
         for j, aa in enumerate(AA):
             heading(
                 legend_x + j * spacing,
-                66,
+                66 + extra,
                 aa,
                 fontsize=8,
                 weight="bold",
@@ -350,7 +420,7 @@ def protein_msa(
             x = legend_x + len(AA) * spacing
             fig.add_artist(
                 Rectangle(
-                    ((x - 2) / width, 1 - 80 / height),
+                    ((x - 2) / width, 1 - (80 + extra) / height),
                     14 / width,
                     17 / height,
                     facecolor=OTHER,
@@ -358,9 +428,10 @@ def protein_msa(
                     alpha=_fill_alpha(colors),
                 )
             )
-            heading(x + 18, 66, "= other (<2% each)     /// = masked", fontsize=8)
-        for j, subset in enumerate(blocks[start : start + per_page]):
-            top = header + j * stride
+            heading(
+                x + 18, 66 + extra, "= other (<2% each)     /// = masked", fontsize=8
+            )
+        for top, block_height, subset, ticks in pages[index]:
             ax = fig.add_axes(
                 (
                     label_width / width,
@@ -370,15 +441,17 @@ def protein_msa(
                 )
             )
             ax.set_xlim(0, min(wrap, len(columns)))
-            _block(ax, subset, seqs, pp, coords, targets, args.reference, size, colors)
+            _block(
+                ax, subset, seqs, names, pp, coords, ticks, args.reference, size, colors
+            )
         return fig
 
     if plotformat != "pdf":
         return serialize(page(0), plotformat)
     result = io.BytesIO()
     with PdfPages(result) as pdf:
-        for start in range(0, len(blocks), per_page):
-            fig = page(start)
+        for index in range(len(pages)):
+            fig = page(index)
             pdf.savefig(fig)
             fig.clear()
     return result.getvalue()
