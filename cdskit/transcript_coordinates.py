@@ -6,6 +6,7 @@ ends stay fixed; a boundary change never translates a UTR along the genome.
 
 from bisect import bisect_right
 from collections import defaultdict
+from itertools import pairwise
 from operator import itemgetter
 from typing import Any, NamedTuple
 
@@ -388,12 +389,11 @@ def project(donor, selected, side, genome, *, reference_lengths=None):
         reason = "cds_reaches_transcript_end"
     else:
         edge = blocks[-1][1] if low else blocks[0][0]
-        if edge != boundary:
-            # The CDS boundary lies in a donor intron or outside its exon path.
-            # This is the requested coordinate projection, including novel
-            # terminal connections. Record their motifs without imposing an
-            # additional UTR-loss gate or claiming biological splice support.
-            a, b = sorted((edge, boundary))
+        a, b = sorted((edge, boundary))
+        if a < b and not any(
+            left[1] == a and right[0] == b for left, right in pairwise(donor["exons"])
+        ):
+            # Audit novel connections without changing the projected blocks.
             intron = (
                 genome.fetch(selected["seqid"], a, b)
                 if b - a < 4

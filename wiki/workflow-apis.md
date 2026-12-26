@@ -32,6 +32,12 @@ after the CDS, `transcript_coordinates` starts the 3′ UTR after that stop.
 This also covers a stop split across exons. The source CDS blocks retain
 their annotated coordinates and phases.
 
+On either strand, `transcript_coordinates.project` reuses an existing junction
+when the gap between the projected UTR and the selected CDS exactly matches
+a gap between adjacent donor exons. Even if the CDS boundary moved,
+`new_junction` stays `False` and both `junction_motif` and `junction_canonical`
+stay `None`. All other terminal gaps receive a motif audit, even a one-base gap.
+
 `coordinates.trimmed_mapping` reuses the complete subsequence mapping kernel,
 reports ambiguity, and accepts leftmost/unresolved/error policies. Its module
 entrypoint processes batches for R clients. Packaged R coordinate functions
