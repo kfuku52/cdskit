@@ -176,6 +176,8 @@ def test_auxiliary_input_cannot_be_overwritten(
     assert source.read_text() == contents
 
 
+@pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])
+@pytest.mark.parametrize("error", [OSError, BrokenPipeError, ValueError])
 @pytest.mark.parametrize("failure", ["write", "flush"])
 @pytest.mark.parametrize(
     "args,output_name",
@@ -186,26 +188,35 @@ def test_auxiliary_input_cannot_be_overwritten(
             ["intersection", "-o", "result.fa", "--in_gff", "in.gff", "--out_gff", "-"],
             "result.fa",
         ),
+        (["validate", "--profile", "quality", "--report", "qc.tsv"], "qc.tsv"),
+        (["validate", "--profile", "quality", "--report", "qc.json"], "qc.json"),
+        (
+            ["backtrim", "-a", "aa.fa", "-o", "-", "--mapping_report", "map.json"],
+            "map.json",
+        ),
     ],
-    ids=["fasta", "tsv", "gff"],
+    ids=["fasta", "tsv", "gff", "validate-tsv", "validate-json", "backtrim"],
 )
 def test_stdout_failure_preserves_named_output(
-    tmp_path, monkeypatch, capsys, args, output_name, failure
+    tmp_path, monkeypatch, capsys, args, output_name, failure, error, existing
 ):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "in.fa").write_text(">seq1\nATGAAA\n")
     if args[0] == "intersection":
         (tmp_path / "in.gff").write_text("seq1\t.\tgene\t1\t6\t.\t+\t.\tID=g\n")
+    elif args[0] == "backtrim":
+        (tmp_path / "aa.fa").write_text(">seq1\nMK\n")
     output = tmp_path / output_name
-    output.write_bytes(b"original")
+    if existing:
+        output.write_bytes(b"original")
     files = set(tmp_path.iterdir())
 
     with (
-        patch("sys.stdout.flush", side_effect=OSError("stdout flush failed")) as flush,
+        patch("sys.stdout.flush", side_effect=error("stdout flush failed")) as flush,
         patch("sys.stdout.write", wraps=sys.stdout.write) as write,
     ):
         if failure == "write":
-            write.side_effect = OSError("stdout write failed")
+            write.side_effect = error("stdout write failed")
         status = main([*args, "-s", "in.fa"])
 
     captured = capsys.readouterr()
@@ -215,7 +226,8 @@ def test_stdout_failure_preserves_named_output(
         flush.assert_not_called()
     else:
         assert captured.out
-    assert output.read_bytes() == b"original"
+    if existing:
+        assert output.read_bytes() == b"original"
     assert set(tmp_path.iterdir()) == files
 
 

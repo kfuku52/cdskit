@@ -244,9 +244,12 @@ def test_strict_translation_semantics(tmp_path, write_fasta, mock_args, table, c
 def test_strict_failure_writes_no_stdout(tmp_path, write_fasta, mock_args, capsys):
     args = inputs(tmp_path, write_fasta, mock_args, mapping_policy="strict")
     args.outfile = "-"
-    with pytest.raises(ValueError, match="ambiguous"):
+    with pytest.raises(ValueError, match="ambiguous") as exc:
         backtrim_main(args)
     assert capsys.readouterr().out == ""
+    report = json.loads((tmp_path / "map.json").read_text())
+    assert report["status"] == "failed"
+    assert report["error"] == str(exc.value)
 
 
 def test_successful_stdout_and_report(tmp_path, write_fasta, mock_args, capsys):
@@ -264,8 +267,9 @@ def test_successful_stdout_and_report(tmp_path, write_fasta, mock_args, capsys):
     assert json.loads((tmp_path / "map.json").read_text())["output_complete"]
 
 
-def test_success_report_failure_preserves_sequence_file(
-    tmp_path, write_fasta, mock_args, monkeypatch
+@pytest.mark.parametrize("stdout", [False, True])
+def test_success_report_failure_preserves_sequence_output(
+    tmp_path, write_fasta, mock_args, monkeypatch, capsys, stdout
 ):
     import cdskit.backtrim as module
 
@@ -277,6 +281,8 @@ def test_success_report_failure_preserves_sequence_file(
         [("s", "AA")],
         mapping_policy="strict",
     )
+    if stdout:
+        args.outfile = "-"
     (tmp_path / "out.fa").write_text("previous alignment")
     (tmp_path / "map.json").write_text("previous report")
 
@@ -286,5 +292,6 @@ def test_success_report_failure_preserves_sequence_file(
     monkeypatch.setattr(module, "atomic_write_json", fail_report)
     with pytest.raises(OSError, match="disk full"):
         backtrim_main(args)
+    assert capsys.readouterr().out == ""
     assert (tmp_path / "out.fa").read_text() == "previous alignment"
     assert (tmp_path / "map.json").read_text() == "previous report"

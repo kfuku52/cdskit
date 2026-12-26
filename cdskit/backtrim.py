@@ -302,10 +302,12 @@ def _write_backtrim_outputs(args, records, report):
         with atomic_output_paths([args.outfile, report_path]) as paths:
             write_seqs(records, paths[0], args.outseqformat)
             atomic_write_json(paths[1], report, indent=2)
+    elif report_path:
+        # Stage the report first, then publish only after write_seqs flushes stdout.
+        with atomic_output_paths([report_path]) as (staged_report,):
+            atomic_write_json(staged_report, report, indent=2)
+            write_seqs(records, args.outfile, args.outseqformat)
     else:
-        # stdout cannot be rolled back; all mapping validation is finished first.
-        if report_path:
-            atomic_write_json(report_path, report, indent=2)
         write_seqs(records, args.outfile, args.outseqformat)
 
 
@@ -356,15 +358,16 @@ def backtrim_main(args):
         selected_sites=[],
     )
     try:
-        _backtrim_main(args, report)
+        records = _prepare_backtrim_records(args, report)
     except ValueError as error:
         report.update(status="failed", error=str(error))
         if report_path:
             atomic_write_json(report_path, report, indent=2)
         raise
+    _write_backtrim_outputs(args, records, report)
 
 
-def _backtrim_main(args, report):
+def _prepare_backtrim_records(args, report):
     cdn_records = read_seqs(seqfile=args.seqfile, seqformat=args.inseqformat)
     stop_if_not_dna(records=cdn_records, label="--seq_file")
     stop_if_invalid_codontable(args.codontable)
@@ -438,4 +441,4 @@ def _backtrim_main(args, report):
             len(kept_aa_sites) * 3
         )
     )
-    _write_backtrim_outputs(args, trimmed_cdn_records, report)
+    return trimmed_cdn_records
