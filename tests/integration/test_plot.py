@@ -2,6 +2,7 @@
 Tests for cdskit plot command.
 """
 
+from itertools import pairwise
 from xml.etree import ElementTree
 
 import Bio.SeqIO
@@ -492,7 +493,7 @@ def test_dna_map_reserves_numbered_labels_outside_top_n(tmp_path):
     assert f"4 {prefix[:19]}…" in texts
 
 
-def _dna_png(tmp_path, monkeypatch, mode, top_n, records, width=1100):
+def _dna_png(tmp_path, monkeypatch, mode, top_n, records, width=1100, wrap=9):
     source = tmp_path / "in.fa"
     source.write_text("".join(f">{key}\n{seq}\n" for key, seq in records))
     output = tmp_path / "out.png"
@@ -508,7 +509,7 @@ def _dna_png(tmp_path, monkeypatch, mode, top_n, records, width=1100):
         args.extend(["--width", str(width)])
     with monkeypatch.context() as patch:
         patch.setattr(plot, "_serialize_figure", capture)
-        assert main([*args, "--top_n", str(top_n), "--wrap", "9"]) == 0
+        assert main([*args, "--top_n", str(top_n), "--wrap", str(wrap)]) == 0
     (canvas,) = canvases
     assert canvas.get_width_height() == (width, 780)
     return canvas.figure, canvas.get_renderer()
@@ -573,6 +574,47 @@ def test_dna_top_bar_fits_multiple_digits(tmp_path, monkeypatch, mode):
     (count,) = bar_ax.texts
     assert count.get_text() == "123"
     assert count.get_window_extent(renderer).x1 < bar_ax.bbox.x1
+
+
+@pytest.mark.parametrize(
+    "wrap,length,width",
+    [(3, 18, 1100), (9, 18, 1100), (60, 123, 1100), (60, 132, 1100), (60, 123, 720)],
+)
+def test_dna_msa_site_ticks_fit_each_block(tmp_path, monkeypatch, wrap, length, width):
+    records = [(name, "ATG" * (length // 3)) for name in ("beta", "alpha", "c", "d")]
+    fig, renderer = _dna_png(tmp_path, monkeypatch, "msa", 0, records, width, wrap)
+    (ax,) = fig.axes
+    assert ax.get_xlim() == (-0.5, wrap - 0.5)
+    aa = [t for t in ax.texts if t.get_text() == "AA site"]
+    nt = [t for t in ax.texts if t.get_text() == "NT site"]
+    bottom = fig.bbox.y1
+    for start, aa_site, nt_site in zip(range(0, length, wrap), aa, nt, strict=True):
+        for caption, stride in [(aa_site, 3), (nt_site, 1)]:
+            y = caption.get_position()[1]
+            ticks = [
+                t for t in ax.texts if t.get_position()[1] == y and t is not caption
+            ]
+            sites = [int(t.get_text()) for t in ticks]
+            first = start // stride + 1
+            last = min(start + wrap, length) // stride
+            assert sites == sorted(set(sites))
+            assert (sites[0], sites[-1]) == (first, last)
+            if wrap == 9 or (wrap == 60 and start == 0):
+                step = (3 if wrap == 9 else 9) // stride
+                assert sites == [*range(first, last, step), last]
+
+            boxes = [t.get_window_extent(renderer) for t in [caption, *ticks]]
+            assert 0 < boxes[0].x0 and boxes[-1].x1 < fig.bbox.x1
+            assert all(left.x1 < right.x0 for left, right in pairwise(boxes))
+            assert max(box.y1 for box in boxes) < bottom
+            bottom = min(box.y0 for box in boxes)
+            for tick, site, box in zip(ticks, sites, boxes[1:], strict=True):
+                x = (site - first) * stride + (stride - 1) / 2
+                assert tick.get_position()[0] == x
+                if width == 1100:
+                    assert (box.x0 + box.x1) / 2 == pytest.approx(
+                        ax.transData.transform((x, y))[0]
+                    )
 
 
 def test_dna_msa_svg_uses_vector_label_width(tmp_path, monkeypatch):

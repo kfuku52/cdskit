@@ -86,6 +86,7 @@ COL_MSA_SUBTEXT = "#607d8b"
 
 LOGO_FONT = FontProperties(family="DejaVu Sans", weight="bold")
 NT_FONT_FAMILY = "DejaVu Sans Mono"
+MSA_TICK_GAP_PX = 3
 
 STATE_TO_INT = {
     "complete": 0,
@@ -429,6 +430,7 @@ def _draw_centered_box_text(
     fontfamily=None,
     fontweight="normal",
     linewidth=0.45,
+    ha="center",
 ):
     _draw_msa_rect(
         ax,
@@ -444,7 +446,7 @@ def _draw_centered_box_text(
         center_x,
         center_y,
         text,
-        ha="center",
+        ha=ha,
         va="center",
         fontsize=fontsize,
         fontfamily=fontfamily,
@@ -453,20 +455,56 @@ def _draw_centered_box_text(
     )
 
 
-def _draw_boxed_tick(ax, center_x, center_y, box_width, box_height, text, fontsize):
-    _draw_centered_box_text(
-        ax=ax,
-        center_x=center_x,
-        center_y=center_y,
-        box_width=box_width,
-        box_height=box_height,
-        facecolor=COL_MSA_LOGO_BG,
-        text=text,
-        fontsize=fontsize,
-        text_color=COL_MSA_SUBTEXT,
-        fontfamily=NT_FONT_FAMILY,
-        linewidth=0.5,
+def _draw_msa_ticks(ax, start, end, wrap, stride, y, layout):
+    """Keep both ends, placing regular ticks only where their labels fit."""
+    first, last = start // stride + 1, end // stride
+    step = (9 if wrap > 18 else 3) // stride
+    cell_px = ax.bbox.width * stride / wrap
+    digit_px = layout["tick_digit_px"]
+    first_half = len(str(first)) * digit_px / 2
+    last_left = (last - first) * cell_px - len(str(last)) * digit_px / 2
+    # A narrow canvas can cap the grid width even for a one-codon tail.
+    # In that case keep the markers centered and face their labels outwards.
+    crowded = first < last and round(last_left - first_half) < MSA_TICK_GAP_PX
+    overhang = (2 if crowded else 1) * first_half - cell_px / 2
+    ax.text(
+        -max(0.02, (overhang + MSA_TICK_GAP_PX) / ax.bbox.width),
+        y,
+        "AA site" if stride == 3 else "NT site",
+        transform=ax.get_yaxis_transform(),
+        ha="right",
+        va="center",
+        fontsize=layout["tick_font_size"],
+        color=COL_MSA_SUBTEXT,
     )
+
+    right = 0.0
+    for site in (*range(first, last, step), last):
+        center = (site - first) * cell_px
+        half = len(str(site)) * digit_px / 2
+        if first < site < last and (
+            round(center - half - right) < MSA_TICK_GAP_PX
+            or round(last_left - center - half) < MSA_TICK_GAP_PX
+        ):
+            continue
+        ha = "center"
+        if crowded:
+            ha = "right" if site == first else "left"
+        _draw_centered_box_text(
+            ax=ax,
+            center_x=(site - first) * stride + (stride - 1) / 2,
+            center_y=y,
+            box_width=2.52 if stride == 3 else 0.76,
+            box_height=layout["tick_box_height"],
+            facecolor=COL_MSA_LOGO_BG,
+            text=str(site),
+            fontsize=layout["tick_font_size"],
+            text_color=COL_MSA_SUBTEXT,
+            fontfamily=NT_FONT_FAMILY,
+            linewidth=0.5,
+            ha=ha,
+        )
+        right = center + half
 
 
 def _draw_aa_logo(ax, freqs, nt_start, y_top, logo_height, colors):
@@ -710,73 +748,10 @@ def _draw_msa_block(
             zorder=0,
         )
 
-    nt_tick_step = 9 if wrap > 18 else 3
-    aa_tick_step = max(1, nt_tick_step // 3)
-    for codon_offset in range(0, block_codons, aa_tick_step):
-        _draw_boxed_tick(
-            ax=ax,
-            center_x=codon_offset * 3 + 1,
-            center_y=aa_tick_y,
-            box_width=2.52,
-            box_height=tick_box_height,
-            text=str(start_codon + codon_offset + 1),
-            fontsize=max(font_size - 1, 5),
-        )
-    if block_codons > 0 and ((block_codons - 1) % aa_tick_step) != 0:
-        _draw_boxed_tick(
-            ax=ax,
-            center_x=(block_codons - 1) * 3 + 1,
-            center_y=aa_tick_y,
-            box_width=2.52,
-            box_height=tick_box_height,
-            text=str(start_codon + block_codons),
-            fontsize=max(font_size - 1, 5),
-        )
-
-    for rel_idx in range(0, block_len, nt_tick_step):
-        _draw_boxed_tick(
-            ax=ax,
-            center_x=rel_idx,
-            center_y=nt_tick_y,
-            box_width=0.76,
-            box_height=tick_box_height,
-            text=str(start + rel_idx + 1),
-            fontsize=max(font_size - 1, 5),
-        )
-    if block_len > 0 and ((block_len - 1) % nt_tick_step) != 0:
-        _draw_boxed_tick(
-            ax=ax,
-            center_x=block_len - 1,
-            center_y=nt_tick_y,
-            box_width=0.76,
-            box_height=tick_box_height,
-            text=str(end),
-            fontsize=max(font_size - 1, 5),
-        )
+    _draw_msa_ticks(ax, start, end, wrap, 3, aa_tick_y, layout)
+    _draw_msa_ticks(ax, start, end, wrap, 1, nt_tick_y, layout)
 
     y_transform = ax.get_yaxis_transform()
-    ax.text(
-        -0.02,
-        aa_tick_y,
-        "AA site",
-        transform=y_transform,
-        ha="right",
-        va="center",
-        fontsize=max(font_size - 1, 5),
-        clip_on=False,
-        color=COL_MSA_SUBTEXT,
-    )
-    ax.text(
-        -0.02,
-        nt_tick_y,
-        "NT site",
-        transform=y_transform,
-        ha="right",
-        va="center",
-        fontsize=max(font_size - 1, 5),
-        clip_on=False,
-        color=COL_MSA_SUBTEXT,
-    )
     ax.text(
         -0.02,
         consensus_y_center,
@@ -1280,13 +1255,34 @@ def _build_msa_figure(records, args):
         renderer.get_text_width_height_descent(text, font, False)[0]
         for text in ("AA frequency", *labels.values())
     )
-    desired_width = wrap * max(6.0, font_size * 0.58)
+    # Repeated blocks can leave less than a full line of text per tick row.
+    grid_height = 0.77
+    tick_height_px = (
+        height * grid_height * block_layout["tick_box_height"] / total_msa_height
+    )
+    tick_size = max(5, min(font_size - 1, tick_height_px * 72 / fig.dpi))
+    tick_font = FontProperties(family=NT_FONT_FAMILY, size=tick_size)
+    digit_px = renderer.get_text_width_height_descent("0", tick_font, False)[0]
+    block_layout.update(tick_font_size=tick_size, tick_digit_px=digit_px)
+
+    # Preserve the last two NT ticks on short wraps. Otherwise only the
+    # endpoints of the shortest block need to fit at the same cell scale.
+    tail = num_sites % wrap or wrap
+    nt_span = 2 if wrap <= 18 else tail - 1
+    tick_px = len(str(num_sites)) * digit_px
+    cell_width = max(6.0, font_size * 0.58, (tick_px + MSA_TICK_GAP_PX) / nt_span)
+    if tail > 3:
+        aa_tick_px = len(str(num_sites // 3)) * digit_px
+        cell_width = max(cell_width, (aa_tick_px + MSA_TICK_GAP_PX) / (tail - 3))
+    desired_width = wrap * cell_width
+
+    right_margin = min(0.1, max(0.02, (tick_px / 2 + MSA_TICK_GAP_PX) / width))
     left_margin = min(0.42, max(0.14, label_width / width))
     # The right-aligned labels sit 2% of the block width before its first cell.
-    label_gap = 0.02 * min(desired_width, width * (0.98 - left_margin))
+    label_gap = 0.02 * min(desired_width, width * (1 - right_margin - left_margin))
     left_margin = max(left_margin, min(0.8, (widest + label_gap + 8) / width))
-    grid_width = min(0.98 - left_margin, desired_width / width)
-    msa_ax = fig.add_axes((left_margin, 0.06, grid_width, 0.77))
+    grid_width = min(1 - right_margin - left_margin, desired_width / width)
+    msa_ax = fig.add_axes((left_margin, 0.06, grid_width, grid_height))
 
     _draw_title(fig, title)
     fig.text(
