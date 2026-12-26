@@ -1,11 +1,12 @@
 """Strict, streaming FASTA artifact profiles, independent of quality reporting."""
 
 from __future__ import annotations
-import gzip
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
+
+from cdskit.sequence_io import open_text
 
 DNA_ALPHABET = frozenset("ACGTURYSWKMBDHVN-?.")
 PROTEIN_ALPHABET = frozenset("ABCDEFGHIKLMNPQRSTVWXYZJUO*-?.")
@@ -24,16 +25,8 @@ class FastaSummary:
     aligned_length: int
 
 
-def _open_text(path: Path) -> TextIO:
-    with path.open("rb") as handle:
-        magic = handle.read(2)
-    if magic == b"\x1f\x8b":
-        return gzip.open(path, "rt", encoding="utf-8", errors="strict")
-    return path.open("r", encoding="utf-8", errors="strict")
-
-
 def validate_fasta(path: Path, expected: str) -> FastaSummary:
-    """Validate one plain or gzip-compressed FASTA file.
+    """Validate one plain, gzip-compressed or bzip2-compressed FASTA file.
 
     ``codon`` requires an aligned IUPAC nucleotide FASTA whose aligned and
     ungapped sequence lengths are multiples of three. ``dna`` validates only
@@ -45,7 +38,7 @@ def validate_fasta(path: Path, expected: str) -> FastaSummary:
     if not path.is_file():
         raise FileNotFoundError(path)
 
-    with _open_text(path) as handle:
+    with open_text(path) as handle:
         return validate_fasta_stream(handle, expected, path=path)
 
 

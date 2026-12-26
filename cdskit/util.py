@@ -242,7 +242,13 @@ def _compressed(path: Any) -> bool:
 
 
 def _seq_iterator(source: Any, seqformat: str) -> Iterator[SeqRecord]:
-    if _compressed(source):
+    # Probe regular FASTA files even without a compression suffix. Leave
+    # caller-owned streams and uncompressed binary formats to SeqIO.
+    if _compressed(source) or (
+        seqformat == "fasta"
+        and isinstance(source, (str, os.PathLike))
+        and os.path.isfile(source)
+    ):
         with open_text(source) as stream:
             yield from Bio.SeqIO.parse(stream, seqformat)
     else:

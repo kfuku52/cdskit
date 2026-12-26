@@ -1,4 +1,6 @@
+import bz2
 import csv
+import gzip
 import io
 import json
 import os
@@ -11,6 +13,38 @@ from cdskit.command_paths import COMMAND_PATHS
 
 def test_all_public_commands_declare_their_file_roles():
     assert set(COMMAND_PATHS) == set(subparsers.choices)
+
+
+@pytest.mark.parametrize(
+    ("suffix", "data"),
+    [
+        pytest.param("gz", b"", id="missing-gzip-stream"),
+        pytest.param("gz", b"invalid", id="gzip-header"),
+        pytest.param("gz", gzip.compress(b">a\nATG\n")[:-1], id="gzip-trailer"),
+        # A reserved DEFLATE block type raises zlib.error, not BadGzipFile.
+        pytest.param("gz", gzip.compress(b"")[:10] + b"\x07", id="deflate"),
+        pytest.param("bz2", b"BZh9invalid", id="bzip2-header"),
+        pytest.param("bz2", bz2.compress(b">a\nATG\n")[:-1], id="bzip2-trailer"),
+        pytest.param(
+            "bz2",
+            bz2.compress(b">a\nATG\n") + b"BZh9invalid",
+            id="bzip2-damaged-second-member",
+        ),
+    ],
+)
+def test_broken_compressed_input_preserves_output(tmp_path, capsys, suffix, data):
+    source = tmp_path / f"reads.fa.{suffix}"
+    source.write_bytes(data)
+    output = tmp_path / "proteins.fa.gz"
+    output.write_bytes(b"original")
+    assert main(["translate", "-s", str(source), "-o", str(output)]) == 1
+    result = capsys.readouterr()
+    assert result.out == ""
+    assert str(source) in result.err
+    assert "Traceback" not in result.err
+    assert source.read_bytes() == data
+    assert output.read_bytes() == b"original"
+    assert set(tmp_path.iterdir()) == {source, output}
 
 
 @pytest.mark.parametrize("alias_is_input", [False, True])

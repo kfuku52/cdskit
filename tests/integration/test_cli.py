@@ -5,14 +5,64 @@ These tests verify that argparse help strings are properly formatted
 and don't cause errors (e.g., Issue #10 with % characters).
 """
 
-import pytest
-import sys
+import bz2
+import gzip
+import io
 import os
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 from cdskit.cli import main as cli_main
 from cdskit.cliutil import CdskitArgumentParser, parse_bool, resolve_threads
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        pytest.param(
+            ["stats"], "Number of sequences: 2\nTotal length: 6\n", id="chunks"
+        ),
+        pytest.param(["translate"], ">a\nM\n>b\nK\n", id="records"),
+        pytest.param(["translate", "--prepare_cds"], ">a\nM\n>b\nK\n", id="prepared"),
+        pytest.param(["validate", "--profile", "dna"], "", id="strict"),
+    ],
+)
+@pytest.mark.parametrize(("codec", "suffix"), [(gzip, ".gz"), (bz2, ".bz2")])
+@pytest.mark.parametrize("use_suffix", [True, False], ids=["suffix", "magic"])
+def test_compressed_fasta_dispatch(
+    tmp_path, capsys, command, expected, codec, suffix, use_suffix
+):
+    source = tmp_path / ("reads.fa" + (suffix if use_suffix else ""))
+    data = codec.compress(b">a\nATG\n") + codec.compress(b">b\nAAA\n")
+    source.write_bytes(data)
+    argv = [*command, "--seq_file", str(source)]
+    assert cli_main(argv) == 0
+    result = capsys.readouterr()
+    if command[0] == "stats":
+        assert result.out.startswith(expected)
+    else:
+        assert result.out == expected
+    assert "cdskit " not in result.out
+
+    source.write_bytes(data[:-1])
+    assert cli_main(argv) == 1
+    result = capsys.readouterr()
+    assert result.out == ""
+    assert str(source) in result.err
+    assert "truncated" in result.err.lower()
+    assert "Traceback" not in result.err
+
+
+@pytest.mark.parametrize("command", [["translate"], ["validate", "--profile", "dna"]])
+def test_fasta_stdin_remains_open(monkeypatch, capsys, command):
+    stream = io.StringIO(">a\nATG\n")
+    monkeypatch.setattr(sys, "stdin", stream)
+    assert cli_main([*command, "--seq_file", "-"]) == 0
+    assert capsys.readouterr().out == (">a\nM\n" if command[0] == "translate" else "")
+    assert not stream.closed
 
 
 @pytest.mark.parametrize("model", [None, "targeting5", "custom.pt"])

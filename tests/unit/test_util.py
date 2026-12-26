@@ -2,6 +2,9 @@
 Tests for cdskit/util.py utility functions.
 """
 
+import bz2
+import gzip
+
 import pytest
 import numpy as np
 
@@ -11,10 +14,38 @@ from Bio.SeqRecord import SeqRecord
 from Bio.SeqFeature import FeatureLocation, SeqFeature
 
 from cdskit import util
+from cdskit.sequence_io import open_text
 
 
 class TestReadSeqs:
     """Tests for read_seqs function."""
+
+    @pytest.mark.parametrize("suffix", [".fa", ".fa.gz", ".fa.bz2"])
+    def test_valid_empty_sequence_file(self, tmp_path, suffix):
+        path = tmp_path / f"empty{suffix}"
+        with open_text(path, "wt"):
+            pass
+        assert util.read_seqs(path, "fasta") == []
+
+    @pytest.mark.parametrize(("suffix", "codec"), [("gz", gzip), ("bz2", bz2)])
+    def test_compressed_text_roundtrip(self, tmp_path, suffix, codec):
+        path = tmp_path / f"input.fa.{suffix}"
+        header = ">café\r\n"
+        sequence = "ATG" * 10_000 + "\r\n"
+        text = header + sequence
+        with open_text(path, "wt", encoding="utf-8-sig", newline="") as stream:
+            stream.write(text)
+        assert codec.decompress(path.read_bytes()) == text.encode("utf-8-sig")
+        with open_text(path, encoding="utf-8-sig", newline="") as stream:
+            assert stream.readline() == header
+            offset = stream.tell()
+            assert stream.read() == sequence
+            stream.seek(offset)
+            assert stream.read(3) == "ATG"
+            stream.seek(0, 2)
+            assert stream.read() == ""
+            stream.seek(0)
+            assert stream.read() == text
 
     def test_rejects_excessively_long_sequence_identifier(
         self,
