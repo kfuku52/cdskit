@@ -386,6 +386,8 @@ class CdskitArgumentParser(argparse.ArgumentParser):
         normalized = list(sys.argv[1:]) if args is None else list(args)
         warned: set[str] = set()
         for index, token in enumerate(normalized):
+            if token == "--":
+                break
             option, separator, value = str(token).partition("=")
             replacement = self._deprecated_aliases.get(option)
             if replacement is None:

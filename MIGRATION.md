@@ -16,17 +16,17 @@ Use `snake_case` for long options. For example:
 | shared output | `--outseqformat` | `--out_seq_format` |
 | shared sequence type | `--seqtype` | `--seq_type` |
 | shared codon table | `--codontable` | `--codon_table` |
-| sequence selection | `--seqname` | `--seq_name_regex` |
-| sequence selection | `--seq_name` | `--seq_name_regex` |
-| `aggregate` | `--seqnamefmt` | `--seq_name_format` |
-| `backalign` | `--stopcodon` | `--stop_codon` |
-| `filter` | `--ambiguouscodon` | `--ambiguous_codon` |
+| `printseq`, `rmseq` | `--seqname` | `--seq_name_regex` |
+| `printseq`, `rmseq` | `--seq_name` | `--seq_name_regex` |
+| `accession2fasta`, `parsegb` | `--seqnamefmt` | `--seq_name_format` |
+| `mask` | `--stopcodon` | `--stop_codon` |
+| `mask` | `--ambiguouscodon` | `--ambiguous_codon` |
 | `intersection` | `--seqfile2` | `--seq_file_2` |
 | `intersection` | `--inseqformat2` | `--in_seq_format_2` |
 | `intersection` | `--outfile2` | `--out_file_2` |
 | `intersection` | `--outseqformat2` | `--out_seq_format_2` |
-| `intersection` | `--ingff` | `--in_gff` |
-| `intersection` | `--outgff` | `--out_gff` |
+| `gapjust`, `intersection` | `--ingff` | `--in_gff` |
+| `gapjust`, `intersection` | `--outgff` | `--out_gff` |
 | `intersection` | `--fix_outrange_gff_records` | `--fix_out_of_range_gff_records` |
 | `accession2fasta`, `parsegb` | `--list_seqname_keys` | `--list_seq_name_keys` |
 | `localize` | `--no_model_download BOOL` | `--model_download BOOL` with the value inverted |

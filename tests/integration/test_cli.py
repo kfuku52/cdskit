@@ -65,6 +65,52 @@ def test_fasta_stdin_remains_open(monkeypatch, capsys, command):
     assert not stream.closed
 
 
+@pytest.mark.parametrize(
+    ("command", "alias", "canonical", "value"),
+    [
+        (["printseq"], "--seqname", "--seq_name_regex", "id=1"),
+        (["printseq"], "--seq_name", "--seq_name_regex", "id=1"),
+        (["rmseq"], "--seqname", "--seq_name_regex", "id=1"),
+        (["rmseq"], "--seq_name", "--seq_name_regex", "id=1"),
+        (
+            ["accession2fasta", "--accession_file", "ids.txt"],
+            "--seqnamefmt",
+            "--seq_name_format",
+            "accessions",
+        ),
+        (["parsegb"], "--seqnamefmt", "--seq_name_format", "accessions"),
+        (["mask"], "--stopcodon", "--stop_codon", "no"),
+        (["mask"], "--ambiguouscodon", "--ambiguous_codon", "no"),
+        (["gapjust"], "--ingff", "--in_gff", "input.gff"),
+        (["gapjust"], "--outgff", "--out_gff", "output.gff"),
+        (["intersection"], "--ingff", "--in_gff", "input.gff"),
+        (
+            ["intersection", "--in_gff", "input.gff"],
+            "--outgff",
+            "--out_gff",
+            "output.gff",
+        ),
+        (
+            ["intersection", "--in_gff", "input.gff"],
+            "--fix_outrange_gff_records",
+            "--fix_out_of_range_gff_records",
+            "no",
+        ),
+    ],
+)
+def test_deprecated_command_aliases(command, alias, canonical, value, capsys):
+    from cdskit.cli import psr
+
+    expected = psr.parse_args([*command, canonical, value])
+    assert capsys.readouterr().err == ""
+
+    assert psr.parse_args([*command, f"{alias}={value}"]) == expected
+    assert (
+        capsys.readouterr().err
+        == f"Warning: {alias} is deprecated; use {canonical} instead.\n"
+    )
+
+
 @pytest.mark.parametrize("model", [None, "targeting5", "custom.pt"])
 def test_localize_model_default_and_override(model):
     from cdskit.cli import psr
