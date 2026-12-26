@@ -131,9 +131,16 @@ core check, alongside the newest supported Python.
 `coverage` runs all tests with two workers and combined branch/statement
 coverage. The project-wide 74% floor and the higher transactional I/O, dispatch,
 model-download and training-configuration floors are enforced.
-`all` additionally audits the installed dependencies, builds an sdist and wheel,
-and imports and exercises the installed wheel outside the checkout in a fresh
-environment (including sequence output and an SVG plot).
+
+`build` and `all` create an sdist and wheel, then install the wheel in a fresh
+environment outside the checkout. The smoke test compares the wheel metadata
+version with `cdskit.__version__` and `cdskit --version`. It checks the native
+`_trim` extension and exact `trim` output on a small alignment. It also verifies
+that `coordinates.r_functions_path()` locates a nonempty packaged `coordinates.R`
+without running R. Other checks cover padding, alignment statistics, dN/dS
+results, SVG output and dependency consistency.
+
+`all` additionally audits the installed dependencies.
 Editable distributions are excluded from the dependency audit. Official PyTorch
 `+cpu` wheels are checked against their corresponding upstream release's
 advisories because PyPI has no record for the local `+cpu` version. Other local

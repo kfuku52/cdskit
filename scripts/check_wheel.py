@@ -13,6 +13,47 @@ import sys
 import tempfile
 
 
+_CHECK_INSTALL = """
+from importlib.machinery import ExtensionFileLoader
+from importlib.metadata import version
+from pathlib import Path
+import sys
+
+import cdskit
+from cdskit import _trim, coordinates
+
+package = Path(cdskit.__file__).resolve().parent
+if not package.is_relative_to(Path(sys.prefix).resolve()):
+    raise RuntimeError(f"Imported cdskit outside the fresh environment: {package}")
+
+installed = version("cdskit")
+if installed != cdskit.__version__:
+    raise RuntimeError(
+        f"Wheel metadata {installed!r} differs from cdskit {cdskit.__version__!r}"
+    )
+
+native = Path(_trim.__file__).resolve()
+if not native.is_relative_to(package) or not isinstance(
+    _trim.__spec__.loader, ExtensionFileLoader
+):
+    raise RuntimeError(f"Expected the native cdskit._trim extension, found {native}")
+# Rows A-C and ATG. Each column reports gaps, distinct states and repeated states.
+if _trim.profile(b"A-CATG", 3, "-", 1) != [(0, 1, 1), (1, 1, 0), (0, 2, 0)]:
+    raise RuntimeError("Installed cdskit._trim returned an unexpected column profile.")
+
+helper = coordinates.r_functions_path().resolve()
+if (
+    not helper.is_relative_to(package)
+    or helper.name != "coordinates.R"
+    or not helper.is_file()
+    or not helper.read_text(encoding="utf-8").strip()
+):
+    raise RuntimeError(f"Expected a nonempty packaged coordinates.R, found {helper}")
+
+print(installed)
+"""
+
+
 def main() -> None:
     wheels = list(Path(sys.argv[1]).resolve().glob("cdskit-*.whl"))
     if len(wheels) != 1:
@@ -42,15 +83,22 @@ def main() -> None:
 
         run([uv, "venv", str(environment), "--python", sys.executable])
         run([uv, "pip", "install", "--python", python, str(wheels[0])])
-        run(
-            [
-                python,
-                "-I",
-                "-c",
-                "import cdskit, pathlib, sys; assert pathlib.Path(cdskit.__file__).is_relative_to(pathlib.Path(sys.prefix))",
-            ]
+        installed = run(
+            [python, "-I", "-c", _CHECK_INSTALL], stdout=subprocess.PIPE
+        ).stdout.strip()
+        reported = run([cli, "--version"], stdout=subprocess.PIPE).stdout
+        if reported.splitlines() != [f"cdskit version {installed}"]:
+            raise RuntimeError(
+                f"Installed CLI reported {reported!r} for wheel version {installed!r}."
+            )
+        print(reported, end="")
+        trimmed = run(
+            [cli, "trim", "--seq_type", "aa", "--mode", "gappy", "--gaps", "0.5"],
+            input=">a\nA-C\n>b\nATG\n",
+            stdout=subprocess.PIPE,
         )
-        run([cli, "--version"])
+        if trimmed.stdout.splitlines() != [">a", "AC", ">b", "AG"]:
+            raise RuntimeError(f"Unexpected installed trim output: {trimmed.stdout!r}")
         padded = run([cli, "pad"], input=">wheel-smoke\nATGA\n", capture_output=True)
         if padded.stdout.splitlines() != [">wheel-smoke", "ATGANN"]:
             raise RuntimeError("Installed CLI returned unexpected padding output.")
@@ -115,7 +163,8 @@ def main() -> None:
             raise RuntimeError("Installed CLI did not create an SVG plot.")
         run([uv, "pip", "check", "--python", python])
     print(
-        "Fresh installed-wheel import, CLI, padding, alignment statistics, dN/dS and SVG checks passed."
+        "Fresh installed-wheel import, version, native trimming, R helper, CLI, "
+        "padding, alignment statistics, dN/dS and SVG checks passed."
     )
 
 
