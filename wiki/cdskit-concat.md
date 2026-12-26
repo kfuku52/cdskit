@@ -2,11 +2,20 @@
 
 Use one `taxon` column listing unique FASTA IDs in the desired matrix order,
 including separate IDs for populations. In the gene manifest, supply unique
-`gene` names and an `alignment` path relative to that manifest, in locus order.
-Each aligned FASTA must have equal, nonempty, in-frame rows. Record IDs are
-the first whitespace-delimited header field. Gaps must occupy entire codons.
-The input alphabet is IUPAC DNA, `?` and `-`. An optional `backtrim_json`
-column points to a successful, complete CDSKIT backtrim mapping report.
+`gene` names and an `alignment` path for each locus in order. Both `alignment`
+and optional `backtrim_json` paths can be absolute or relative to this manifest.
+Each FASTA must start with `>` and have equal, nonempty, in-frame rows.
+The first word of each header is the record ID. Gaps must occupy entire
+codons. The input alphabet is IUPAC DNA, `?` and `-`.
+
+For pre-trim coordinates, set `backtrim_json` to the matching report from
+`cdskit backtrim --mapping_report`. Otherwise leave the cell empty or omit
+the column. The JSON object must have unique keys, `status` set to `"success"`,
+`output_complete` set to `true` and `index_base` set to `0`. Both
+`target_column_count` and the length of `selected_sites` must equal the
+alignment's codon count. Source positions in `selected_sites` must increase
+strictly from one entry to the next and fall between zero and
+`source_column_count - 1`. Use JSON integers for the base, counts and positions.
 
 A new output directory contains `alignment.fa`, IQ-TREE DNA gene partitions
 in `partitions.txt`, inclusive nucleotide and codon ranges in `partitions.tsv`,
