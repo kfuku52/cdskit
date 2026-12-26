@@ -61,10 +61,10 @@ def run_benchmarks(scale=1, repeats=3):
         SeqRecord(Seq("ATGGCNTAA---" * (50 * scale)), id=str(index))
         for index in range(100)
     ]
-    random.seed(1)
+    rng = random.Random(1)
     num_sequences = 14 if scale == 1 else 17
     support_counts = {
-        random.getrandbits(num_sequences): random.randint(1, 4) for _ in range(80)
+        rng.getrandbits(num_sequences): rng.randint(1, 4) for _ in range(80)
     }
     subset_masks = build_variable_subset_masks(list(range(num_sequences)))
 
@@ -188,15 +188,23 @@ def main(argv=None):
         "benchmarks": benchmarks,
     }
     if args.baseline is not None:
-        baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
-        report["comparison"] = compare_reports(report, baseline, args.max_slowdown)
+        try:
+            baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+        except ValueError:
+            report["comparison"] = {
+                "status": "incomparable",
+                "reason": "Invalid baseline JSON.",
+                "workloads": {},
+            }
+        else:
+            report["comparison"] = compare_reports(report, baseline, args.max_slowdown)
         if report["comparison"]["status"] != "ok":
             print(
                 "Benchmark comparison: "
-                + json.dumps(report["comparison"], sort_keys=True),
+                + json.dumps(report["comparison"], sort_keys=True, allow_nan=False),
                 file=sys.stderr,
             )
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
     return report
 
 

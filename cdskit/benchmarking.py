@@ -12,7 +12,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 import subprocess
 import sys
-from typing import Any
+from typing import Any, TypeGuard
 
 import numpy as np
 
@@ -131,15 +131,88 @@ def peak_rss_bytes() -> int | None:
     return int(value if sys.platform == "darwin" else value * 1024)
 
 
+def _positive_finite(value: Any) -> TypeGuard[int | float]:
+    try:
+        return type(value) in (int, float) and value > 0 and math.isfinite(value)
+    except OverflowError:
+        # JSON integers can exceed the range of a float.
+        return False
+
+
+def _same_field(left: dict[str, Any], right: dict[str, Any], key: str) -> bool:
+    # Distinguish absent fields from null and booleans from integer counts.
+    missing = object()
+    a = left.get(key, missing)
+    b = right.get(key, missing)
+    return type(a) is type(b) and a == b
+
+
+def _compare_workload(
+    result: Any, previous: Any, max_slowdown: float
+) -> dict[str, Any]:
+    if not isinstance(result, dict) or not isinstance(previous, dict):
+        return {
+            "status": "incomparable",
+            "reason": "Missing or invalid benchmark result.",
+        }
+    workload = result.get("workload")
+    baseline_workload = previous.get("workload")
+    if (
+        not isinstance(workload, dict)
+        or not workload
+        or not isinstance(baseline_workload, dict)
+        or workload.keys() != baseline_workload.keys()
+        or not all(_same_field(workload, baseline_workload, key) for key in workload)
+    ):
+        return {"status": "incomparable", "reason": "Workload differs or is missing."}
+    fingerprints = (result.get("output_sha256"), previous.get("output_sha256"))
+    if not all(isinstance(value, str) and value.strip() for value in fingerprints):
+        return {"status": "incomparable", "reason": "No output fingerprint."}
+    if fingerprints[0] != fingerprints[1]:
+        return {
+            "status": "changed_output",
+            "reason": "Output changed; review correctness before comparing speed.",
+        }
+    seconds = result.get("median_seconds")
+    baseline_seconds = previous.get("median_seconds")
+    if not _positive_finite(seconds) or not _positive_finite(baseline_seconds):
+        return {
+            "status": "incomparable",
+            "reason": "Median times must be positive and finite.",
+        }
+    ratio = seconds / baseline_seconds
+    if not _positive_finite(ratio):
+        return {
+            "status": "incomparable",
+            "reason": "Time ratio must be positive and finite.",
+        }
+    return {
+        "status": "slowdown" if ratio > 1.0 + max_slowdown else "ok",
+        "time_ratio": ratio,
+    }
+
+
 def compare_reports(
     current: dict[str, Any], baseline: dict[str, Any], max_slowdown: float = 0.3
 ) -> dict[str, Any]:
-    if current.get("schema_version") != 2 or baseline.get("schema_version") != 2:
+    if not all(
+        isinstance(report, dict) and report.get("schema_version") == 2
+        for report in (current, baseline)
+    ):
         return {
             "status": "incomparable",
             "reason": "Benchmark schema differs; record a new baseline.",
             "workloads": {},
         }
+    for field in ("environment", "benchmarks"):
+        if not isinstance(current.get(field), dict) or not isinstance(
+            baseline.get(field), dict
+        ):
+            return {
+                "status": "incomparable",
+                "reason": f"Missing or invalid {field} object.",
+                "workloads": {},
+            }
     keys = (
         "python",
         "implementation",
@@ -152,7 +225,7 @@ def compare_reports(
     differences = [
         key
         for key in keys
-        if current["environment"].get(key) != baseline["environment"].get(key)
+        if not _same_field(current["environment"], baseline["environment"], key)
     ]
     if differences:
         return {
@@ -165,39 +238,9 @@ def compare_reports(
         for name in baseline["benchmarks"].keys() - current["benchmarks"].keys()
     }
     for name, result in current["benchmarks"].items():
-        previous = baseline["benchmarks"].get(name)
-        if previous is None or previous.get("workload") != result.get("workload"):
-            comparisons[name] = {
-                "status": "incomparable",
-                "reason": "Workload differs or has no baseline.",
-            }
-            continue
-        if not previous.get("output_sha256") or not result.get("output_sha256"):
-            comparisons[name] = {
-                "status": "incomparable",
-                "reason": "No output fingerprint.",
-            }
-            continue
-        if previous["output_sha256"] != result["output_sha256"]:
-            comparisons[name] = {
-                "status": "changed_output",
-                "reason": "Output changed; review correctness before comparing speed.",
-            }
-            continue
-        seconds = (previous.get("median_seconds"), result.get("median_seconds"))
-        if not all(
-            isinstance(t, (int, float)) and math.isfinite(t) and t > 0 for t in seconds
-        ):
-            comparisons[name] = {
-                "status": "incomparable",
-                "reason": "Median times must be positive and finite.",
-            }
-            continue
-        ratio = result["median_seconds"] / previous["median_seconds"]
-        comparisons[name] = {
-            "status": "slowdown" if ratio > 1.0 + max_slowdown else "ok",
-            "time_ratio": ratio,
-        }
+        comparisons[name] = _compare_workload(
+            result, baseline["benchmarks"].get(name), max_slowdown
+        )
     review = any(
         item["status"] in {"slowdown", "changed_output"}
         for item in comparisons.values()
