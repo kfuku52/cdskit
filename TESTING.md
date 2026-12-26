@@ -163,25 +163,41 @@ including dependencies absent from CPU-only CI.
 
 ## Benchmarks
 
-```bash
-.venvs/core-3.12/bin/python -m cdskit.benchmark_hotpaths --full --repeats 5 > baseline.json
-.venvs/core-3.12/bin/python -m cdskit.benchmark_hotpaths --full --repeats 5 --baseline baseline.json > current.json
+Run in one POSIX shell at the repository root with `TMPDIR` outside the
+checkout. A fresh directory avoids overwrites and keeps untracked reports
+from setting `git_dirty`.
+
+```sh
+reports=$(mktemp -d "${TMPDIR:-/tmp}/cdskit-bench.XXXXXXXX") || exit 1
+printf 'Reports in %s\n' "$reports"
+.venvs/core-3.12/bin/python -m cdskit.benchmark_hotpaths --full --repeats 5 \
+  > "$reports/baseline.json" || exit 1
+
+# Apply your change, then run this on the same machine.
+.venvs/core-3.12/bin/python -m cdskit.benchmark_hotpaths --full --repeats 5 \
+  --baseline "$reports/baseline.json" > "$reports/current.json"
 ```
 
-Reports use schema version 2: workload results are under `benchmarks`, with
-`environment` metadata (commit, Python, package versions and CPU) and
-`process_peak_rss_bytes`. RSS is the whole benchmark process high-water mark,
-not an allocation measurement for each workload; it is unavailable on Windows.
-Each workload warms once and hashes its complete output outside the timed
-region, checking every repetition for consistency.
+Schema 2 reports include `benchmarks`, `environment` (commit, Python, packages
+and CPU) and `process_peak_rss_bytes` (whole process, unavailable on Windows).
+Each workload warms up once. Outside the timed region, CDSKIT compares each
+output hash with the warmup hash.
 
-Comparisons require matching workloads, Python/dependencies and CPU metadata.
-Changed outputs are reported separately from slowdowns; legacy reports and
-different environments are marked incomparable. The weekly workflow compares
-against the latest retained successful result, writes a job summary, and warns
-on output changes or a median slowdown exceeding 30%. Timing warnings do not
-fail CI: confirm them with repeated runs on the same hardware. JSON artifacts
-are retained for 30 days. There are no fixed timing assertions in tests.
+Without `--baseline`, the report omits `comparison`. In `current.json`, check
+`comparison.status` and `comparison.workloads`. Each `time_ratio` is the
+current median divided by the baseline median.
+
+- `ok` means all outputs matched and no workload exceeded the slowdown limit.
+- `review` flags `changed_output` (check correctness first) or `slowdown`
+  (a median increase above 30% by default). Repeat runs to confirm slowdowns.
+- `incomparable` means data are missing, invalid or incompatible. Check
+  `reason` for differences in schema, workloads or environment.
+
+[Weekly CI](scripts/benchmark_ci.py) retains reports for 30 days and scans up
+to 200 successful runs on the same branch. It checks up to 12 prior runs
+updated in that window, newest first, with up to 200 artifacts per run.
+It uses the newest retained benchmark it finds. The summary shows
+`no_baseline` if none qualifies. `review` warns without failing CI.
 
 ## Dependencies and test layout
 

@@ -6,16 +6,27 @@ reporting. Codon artifacts require equal aligned lengths and both aligned and
 ungapped lengths divisible by three. `fasta_contract` exposes the same checks
 for already-open gzip/archive streams.
 
-`label --mapping-out PATH` exports the old_name/new_name TSV assigned to the
-sequence output; `--mapping-in PATH` applies a saved map. `label_mapping` also
-offers deterministic bounded shortening that reserves existing short names.
+For named FASTA inputs (`fasta` and `fasta-2line`), `util.read_seqs` and
+`util.iter_seq_chunks` use `sequence_io.open_text`. It detects gzip and bzip2
+from the first bytes, even on suffixless named pipes (FIFOs). Already-open
+streams and stdin (`-`) must supply decompressed text. Both readers leave
+these streams open.
+
+For ordinary `.gz` text writes (`wt`), `sequence_io.open_text` makes the header
+reproducible by setting `mtime` to zero and omitting the filename, including
+any staging basename. Compressed bytes can vary across Python or zlib versions.
+
+[cdskit label](https://github.com/kfuku52/cdskit/wiki/cdskit-label) exports
+a TSV with `old_name` and `new_name` columns when you pass `--mapping_out PATH`.
+Use `--mapping_in PATH` to apply a saved map. `label_mapping` also offers
+deterministic bounded shortening that reserves existing short names.
 Its `iter_fasta_headers` and `map_fasta_headers` helpers stream complete headers
 without materializing sequence text, preserving descriptions and line endings.
 The same TSV can be passed to NWKIT rename. A caller publishing paired FASTA
 and tree outputs must validate their ID sets and publish both together.
 Mapped IDs must remain unique, including IDs left untouched by a partial map.
 Sequence IDs cannot contain whitespace that would change their FASTA meaning.
-When clipping creates collisions, use `--unique` before exporting the map.
+When clipping creates collisions, use `--unique yes` before exporting the map.
 
 `sequence_selection` provides bounded record iteration, exact-ID selection and
 the streaming FASTA tuple protocol. Ordering, duplicate rejection and missing-ID
