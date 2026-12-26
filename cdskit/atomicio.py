@@ -9,7 +9,7 @@ import tempfile
 import warnings
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
-from itertools import islice
+from itertools import combinations, islice
 from pathlib import Path
 from typing import Any, TypeAlias
 
@@ -117,9 +117,17 @@ def _discard_temporary(path: Path, error: BaseException) -> None:
         error.add_note(f"Could not remove temporary file {path}: {exc}")
 
 
+def _temporary_prefix(destination: Path) -> str:
+    return f".{destination.name}."
+
+
 def _temporary_path(destination: Path, suffix: str) -> Path:
+    parent = destination.parent
+    # mkstemp uses abspath, which would collapse '..' before following symlinks.
+    if ".." in parent.parts:
+        parent = parent.resolve(strict=True)
     fd, name = tempfile.mkstemp(
-        prefix=f".{destination.name}.", suffix=suffix, dir=str(destination.parent)
+        prefix=_temporary_prefix(destination), suffix=suffix, dir=str(parent)
     )
     temporary = Path(name)
     try:
@@ -128,6 +136,20 @@ def _temporary_path(destination: Path, suffix: str) -> Path:
         _discard_temporary(temporary, error)
         raise
     return temporary
+
+
+def _validate_staged_names(
+    destinations: list[Path], temporary_paths: list[Path]
+) -> None:
+    # Missing destinations cannot be compared with samefile. Keep the random
+    # tail of a staged file and look it up under the other name and parent so
+    # the filesystem decides which spellings are equivalent.
+    staged = zip(destinations, temporary_paths, strict=True)
+    for (first, temporary), (second, _) in combinations(staged, 2):
+        tail = temporary.name.removeprefix(_temporary_prefix(first))
+        alternate = second.with_name(_temporary_prefix(second) + tail)
+        if _same_path(str(alternate), str(temporary)):
+            raise ValueError(f"Output paths should be different: {first} and {second}.")
 
 
 @contextmanager
@@ -171,6 +193,7 @@ def atomic_output_paths(paths: Iterable[Pathish]) -> Iterator[list[str]]:
             temporary_paths.append(
                 _temporary_path(destination, f".tmp{destination.suffix}")
             )
+        _validate_staged_names(destinations, temporary_paths)
         normalized_temporary_paths = {normalized_path(path) for path in temporary_paths}
         _ACTIVE_STAGED_PATHS.update(normalized_temporary_paths)
         try:

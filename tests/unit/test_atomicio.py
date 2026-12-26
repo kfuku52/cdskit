@@ -8,6 +8,54 @@ import pytest
 from cdskit import atomicio
 
 
+@pytest.mark.parametrize(
+    ("first_name", "second_name"),
+    [("report.tsv", "REPORT.tsv"), ("caf\u00e9.tsv", "cafe\u0301.tsv")],
+    ids=["case", "unicode"],
+)
+@pytest.mark.parametrize("parent", ["same", "symlink", "symlink/..", "independent"])
+def test_new_outputs_respect_filesystem_name_equivalence(
+    tmp_path, first_name, second_name, parent
+):
+    directory = tmp_path / "actual"
+    directory.mkdir()
+    other = tmp_path / "other"
+    if parent == "same":
+        other = directory
+    elif parent == "independent":
+        other.mkdir()
+    else:
+        target = directory / "child" if parent == "symlink/.." else directory
+        target.mkdir(exist_ok=True)
+        try:
+            other.symlink_to(target, target_is_directory=True)
+        except OSError:
+            pytest.skip("Directory symlinks are unavailable")
+        if parent == "symlink/..":
+            other = other / ".."
+
+    first, second = directory / first_name, other / second_name
+    # Measure the directory's lookup rules, then start with both names absent.
+    first.touch()
+    aliases = second.exists()
+    first.unlink()
+    if aliases:
+        before = set(directory.iterdir())
+        for pair in ([first, second], [second, first]):
+            with (
+                pytest.raises(ValueError, match="Output paths should be different"),
+                atomicio.atomic_output_paths(pair),
+            ):
+                pytest.fail("Aliased outputs must be rejected before yielding")
+            assert set(directory.iterdir()) == before
+    else:
+        with atomicio.atomic_output_paths([first, second]) as staged:
+            Path(staged[0]).write_text("first")
+            Path(staged[1]).write_text("second")
+        assert first.read_text() == "first"
+        assert second.read_text() == "second"
+
+
 @pytest.mark.skipif(
     os.name == "nt",
     reason="Windows resolves parent components before directory symlinks",

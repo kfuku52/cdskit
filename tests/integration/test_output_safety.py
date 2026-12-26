@@ -205,6 +205,39 @@ def test_failed_sequence_output_does_not_replace_report(
     assert report.read_text() == "original report"
 
 
+def test_filter_new_sequence_and_report_case_variants(tmp_path, capsys):
+    source = tmp_path / "input.fa"
+    source.write_text(">seq1\nATGAAA\n")
+    output = tmp_path / "report.tsv"
+    report = tmp_path / "REPORT.tsv"
+    output.touch()
+    aliases = report.exists()
+    output.unlink()
+
+    status = main(
+        [
+            "filter",
+            "--seq_file",
+            str(source),
+            "--out_file",
+            str(output),
+            "--report",
+            str(report),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert source.read_text() == ">seq1\nATGAAA\n"
+    if aliases:
+        assert status == 1
+        assert "Output paths should be different" in captured.err
+        assert set(tmp_path.iterdir()) == {source}
+    else:
+        assert status == 0
+        assert output.read_text() == source.read_text()
+        assert report.read_text().startswith("schema_version\t")
+
+
 @pytest.mark.parametrize("command", ["filter", "trimcodon"])
 def test_sequence_and_json_report_commit_together(tmp_path, command):
     source = tmp_path / "in.fa"
