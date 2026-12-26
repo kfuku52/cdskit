@@ -1,5 +1,6 @@
 """Provenance-bound out-of-fold artifacts, independent of training and evaluation."""
 
+from collections.abc import Iterator
 import hashlib
 import json
 import os
@@ -10,9 +11,21 @@ from cdskit import __version__
 def _validate_oof_arrays(prob_matrix, true_idx, class_names, row_index=None):
     from cdskit.localize_probabilities import validate_scores
 
+    if np.ndim(class_names) != 1:
+        raise ValueError("OOF class names must be one-dimensional.")
+    class_names = [str(v) for v in class_names]
     if not class_names or len(set(class_names)) != len(class_names):
         raise ValueError("OOF class names must be nonempty and unique.")
-    validate_scores(prob_matrix, class_names)
+
+    # NumPy can silently drop imaginary components when casting to float64.
+    prob_matrix = np.asarray(prob_matrix)
+    if np.iscomplexobj(prob_matrix) or (
+        prob_matrix.dtype.kind == "O"
+        and any(np.iscomplexobj(v) for v in prob_matrix.flat)
+    ):
+        raise ValueError("OOF probabilities must be real.")
+    prob_matrix = validate_scores(prob_matrix, class_names)
+    true_idx = np.asarray(true_idx)
     if (
         true_idx.shape != (len(prob_matrix),)
         or true_idx.dtype.kind not in "iu"
@@ -24,53 +37,73 @@ def _validate_oof_arrays(prob_matrix, true_idx, class_names, row_index=None):
     if row_index is not None and (
         row_index.shape != true_idx.shape
         or row_index.dtype.kind not in "iu"
-        or np.any(row_index < 0)
+        or np.any((row_index < 0) | (row_index > np.iinfo(np.int64).max))
         or len(np.unique(row_index)) != len(row_index)
     ):
-        raise ValueError("OOF row indices must be nonnegative, unique and aligned.")
+        raise ValueError(
+            "OOF row indices must be nonnegative, unique, aligned and fit in int64."
+        )
+    return prob_matrix, true_idx, class_names
+
+
+def _write_oof_npz(
+    path,
+    prob_matrix,
+    true_idx,
+    class_names,
+    cache_key,
+    *,
+    row_index=None,
+    fold_label=None,
+):
+    from cdskit.atomicio import atomic_output_path
+
+    if isinstance(class_names, Iterator):
+        class_names = list(class_names)
+    class_names = np.asarray(class_names)
+    prob_matrix, true_idx, names = _validate_oof_arrays(
+        prob_matrix, true_idx, class_names, row_index
+    )
+    arrays = dict(
+        prob_matrix=prob_matrix,
+        true_idx=true_idx.astype(np.int64, copy=False),
+        class_names=names if class_names.dtype.hasobject else class_names,
+        cache_key=str(cache_key),
+    )
+    if row_index is not None:
+        arrays.update(
+            row_index=row_index.astype(np.int64, copy=False), fold_label=str(fold_label)
+        )
+    with atomic_output_path(path) as temporary:
+        with open(temporary, "wb") as out:
+            np.savez_compressed(out, **arrays)
 
 
 def _save_oof_npz(path, prob_matrix, true_idx, class_names, cache_key=""):
-    out_dir = os.path.dirname(path)
-    if out_dir != "":
-        os.makedirs(out_dir, exist_ok=True)
-    from cdskit.atomicio import atomic_output_path
-
-    with atomic_output_path(path) as temporary:
-        with open(temporary, "wb") as out:
-            np.savez_compressed(
-                out,
-                prob_matrix=np.asarray(prob_matrix, dtype=np.float64),
-                true_idx=np.asarray(true_idx, dtype=np.int64),
-                class_names=np.asarray(class_names),
-                cache_key=str(cache_key),
-            )
+    _write_oof_npz(path, prob_matrix, true_idx, class_names, cache_key)
 
 
 def _load_oof_npz(path, fallback_true_idx=None, cache_key=""):
     with np.load(path, allow_pickle=False) as data:
-        prob_matrix = np.asarray(data["prob_matrix"], dtype=np.float64)
         if "true_idx" in data.files:
-            true_idx = np.asarray(data["true_idx"])
+            true_idx = data["true_idx"]
         elif fallback_true_idx is not None:
-            true_idx = np.asarray(fallback_true_idx)
+            true_idx = fallback_true_idx
         else:
             raise KeyError(
                 "true_idx is not a file in the archive and no fallback_true_idx was provided."
             )
-        class_names = [str(v) for v in data["class_names"].tolist()]
         if cache_key:
             if "cache_key" not in data.files:
                 raise ValueError(
                     "OOF cache has no provenance metadata: {}".format(path)
                 )
-            loaded_key = str(np.asarray(data["cache_key"]).tolist())
+            loaded_key = str(data["cache_key"].tolist())
             if loaded_key != str(cache_key):
                 raise ValueError(
                     "OOF cache provenance does not match current run: {}".format(path)
                 )
-    _validate_oof_arrays(prob_matrix, true_idx, class_names)
-    return prob_matrix, true_idx, class_names
+        return _validate_oof_arrays(data["prob_matrix"], true_idx, data["class_names"])
 
 
 def _safe_cache_name(value):
@@ -163,45 +196,37 @@ def _oof_fold_cache_key(
 def _save_oof_fold_npz(
     path, row_index, prob_matrix, true_idx, class_names, fold_label, cache_key=""
 ):
-    out_dir = os.path.dirname(path)
-    if out_dir != "":
-        os.makedirs(out_dir, exist_ok=True)
-    from cdskit.atomicio import atomic_output_path
-
-    with atomic_output_path(path) as temporary:
-        with open(temporary, "wb") as out:
-            np.savez_compressed(
-                out,
-                row_index=np.asarray(row_index, dtype=np.int64),
-                prob_matrix=np.asarray(prob_matrix, dtype=np.float64),
-                true_idx=np.asarray(true_idx, dtype=np.int64),
-                class_names=np.asarray(list(class_names)),
-                fold_label=str(fold_label),
-                cache_key=str(cache_key),
-            )
+    _write_oof_npz(
+        path,
+        prob_matrix,
+        true_idx,
+        class_names,
+        cache_key,
+        row_index=np.asarray(row_index),
+        fold_label=fold_label,
+    )
 
 
 def _load_oof_fold_npz(path, class_names, cache_key=""):
     with np.load(path, allow_pickle=False) as data:
-        loaded_names = [str(v) for v in np.asarray(data["class_names"]).tolist()]
-        if loaded_names != list(class_names):
-            raise ValueError(
-                "Class names in OOF fold cache do not match LOCALIZATION_CLASSES."
-            )
         if str(cache_key or "") != "":
             if "cache_key" not in data.files:
                 raise ValueError(
                     "OOF fold cache has no cache_key metadata: {}".format(path)
                 )
-            loaded_key = str(np.asarray(data["cache_key"]).tolist())
+            loaded_key = str(data["cache_key"].tolist())
             if loaded_key != str(cache_key):
                 raise ValueError(
                     "OOF fold cache parameters do not match current run: {}".format(
                         path
                     )
                 )
-        row_index = np.asarray(data["row_index"])
-        prob_matrix = np.asarray(data["prob_matrix"], dtype=np.float64)
-        true_idx = np.asarray(data["true_idx"])
-    _validate_oof_arrays(prob_matrix, true_idx, class_names, row_index)
+        row_index = data["row_index"]
+        prob_matrix, true_idx, loaded_names = _validate_oof_arrays(
+            data["prob_matrix"], data["true_idx"], data["class_names"], row_index
+        )
+    if not np.array_equal(loaded_names, class_names):
+        raise ValueError(
+            "Class names in OOF fold cache do not match LOCALIZATION_CLASSES."
+        )
     return row_index, prob_matrix, true_idx
