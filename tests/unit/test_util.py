@@ -4,7 +4,9 @@ Tests for cdskit/util.py utility functions.
 
 import bz2
 import gzip
+import io
 import os
+from pathlib import Path
 
 import pytest
 import numpy as np
@@ -20,6 +22,52 @@ from cdskit.sequence_io import open_text
 
 class TestReadSeqs:
     """Tests for read_seqs function."""
+
+    @pytest.mark.parametrize("seqformat", ["fasta", "fasta-2line"])
+    @pytest.mark.parametrize(
+        "compress", [bytes, gzip.compress, bz2.compress], ids=["plain", "gzip", "bzip2"]
+    )
+    @pytest.mark.parametrize("chunked", [False, True])
+    def test_named_fasta_pipe(
+        self, tmp_path, monkeypatch, seqformat, compress, chunked
+    ):
+        # Leave the path absent so a regular-file check would bypass open_text.
+        path = tmp_path / "input"
+        pipe = io.BytesIO(compress(b">one\nATG\n>two\nCCA\n"))
+        pipe.name = str(path)
+        monkeypatch.setattr(pipe, "seekable", lambda: False)
+        opened = []
+
+        def open_pipe(filename, mode):
+            opened.append((filename, mode))
+            return pipe
+
+        monkeypatch.setattr(Path, "open", open_pipe)
+        if chunked:
+            chunks = util.iter_seq_chunks(str(path), seqformat, max_chunk_records=1)
+            records = [record for chunk in chunks for record in chunk]
+        else:
+            records = util.read_seqs(path, seqformat)
+        assert [(r.id, str(r.seq)) for r in records] == [("one", "ATG"), ("two", "CCA")]
+        assert opened == [(path, "rb")]
+        assert pipe.closed
+
+    def test_missing_fasta_path(self, tmp_path):
+        path = tmp_path / "missing.fa"
+        with pytest.raises(FileNotFoundError) as error:
+            util.read_seqs(path, "fasta")
+        assert error.value.filename == str(path)
+
+    def test_fasta_text_stream_stays_open(self, monkeypatch):
+        stream = io.StringIO(">one\nATG\n")
+        assert util.read_seqs(stream, "fasta")[0].id == "one"
+        assert not stream.closed
+
+        stream.seek(0)
+        monkeypatch.setattr("sys.stdin", stream)
+        chunks = list(util.iter_seq_chunks("-", "fasta-2line"))
+        assert str(chunks[0][0].seq) == "ATG"
+        assert not stream.closed
 
     @pytest.mark.parametrize("suffix", [".fa", ".fa.gz", ".fa.bz2"])
     def test_valid_empty_sequence_file(self, tmp_path, suffix):
