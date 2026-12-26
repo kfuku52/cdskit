@@ -4,10 +4,14 @@ import argparse
 from functools import lru_cache
 from itertools import product
 import json
+from math import isfinite
 from pathlib import Path
+
+from cdskit import _strict_json
 from cdskit.atomicio import atomic_output_path, validate_distinct_paths
 from cdskit.column_mapping import analyze_mapping
 from cdskit.translate import translate_sequence_string
+from cdskit.util import stop_if_invalid_codontable
 
 _AMINO_ACIDS = "ACDEFGHIKLMNPQRSTVWY"
 _OBSERVED_AA = frozenset(_AMINO_ACIDS)
@@ -139,35 +143,113 @@ def pairwise_identity(sequences, pairs, *, mode="protein", genetic_code=1):
     return values
 
 
+def _required(request, field):
+    if field not in request:
+        raise ValueError(f"Missing required field {field!r}")
+    return request[field]
+
+
+def _id_map(request, field):
+    values = _required(request, field)
+    if not isinstance(values, dict):
+        raise ValueError(f"{field} must be a JSON object keyed by ID")
+    return values
+
+
+def _token_error(value):
+    if isinstance(value, (dict, list)):
+        return "must be a scalar token"
+    if isinstance(value, float) and not isfinite(value):
+        return "must be a finite number"
+    return None
+
+
+def _token_map(request, field):
+    values = _id_map(request, field)
+    for key, tokens in values.items():
+        if isinstance(tokens, str):
+            continue  # R can serialize a one-element vector as a single string.
+        if not isinstance(tokens, list):
+            raise ValueError(f"{field}[{key!r}] must be a string or an array of tokens")
+        for index, token in enumerate(tokens):
+            if problem := _token_error(token):
+                raise ValueError(f"{field}[{key!r}][{index}] {problem}")
+    return values
+
+
+def _mapping_request(request):
+    trimmed = _token_map(request, "trimmed")
+    untrimmed = _token_map(request, "untrimmed")
+    gap = request.get("gap", "04")
+    if problem := _token_error(gap):
+        raise ValueError(f"gap {problem}")
+    ambiguity = request.get("ambiguity", "leftmost")
+    if ambiguity not in ("leftmost", "unresolved", "error"):
+        raise ValueError("ambiguity must be 'leftmost', 'unresolved' or 'error'")
+    result = {}
+    for key, tokens in trimmed.items():
+        try:
+            result[key] = trimmed_mapping(
+                tokens, untrimmed.get(key, []), gap, ambiguity=ambiguity
+            )
+        except ValueError as exc:
+            raise ValueError(f"trimmed[{key!r}]: {exc}") from exc
+    return result
+
+
+def _identity_request(request):
+    sequences = _id_map(request, "sequences")
+    for key, sequence in sequences.items():
+        if not isinstance(sequence, str):
+            raise ValueError(f"sequences[{key!r}] must be a string")
+    pairs = _required(request, "pairs")
+    if not isinstance(pairs, list):
+        raise ValueError("pairs must be an array")
+    for index, pair in enumerate(pairs):
+        if (
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or not all(isinstance(name, str) for name in pair)
+        ):
+            raise ValueError(f"pairs[{index}] must be an array of two string IDs")
+    mode = _required(request, "mode")
+    if mode not in ("protein", "cds"):
+        raise ValueError("mode must be 'protein' or 'cds'")
+    code = _required(request, "genetic_code")
+    if type(code) not in (int, str):
+        raise ValueError("genetic_code must be an integer ID or a table name")
+    stop_if_invalid_codontable(code, label="genetic_code")
+    return pairwise_identity(sequences, pairs, mode=mode, genetic_code=code)
+
+
+def _run_request(request):
+    if not isinstance(request, dict):
+        raise ValueError("Expected a JSON object")
+    operation = _required(request, "operation")
+    if operation == "mapping":
+        return _mapping_request(request)
+    if operation == "identity":
+        return _identity_request(request)
+    raise ValueError("Unknown coordinate operation, expected 'mapping' or 'identity'")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("request", help="Input JSON coordinate request")
     parser.add_argument("response", help="Output JSON response")
     args = parser.parse_args()
     validate_distinct_paths([args.request], [args.response])
-    request = json.loads(Path(args.request).read_text(encoding="utf-8-sig"))
-    if request["operation"] == "mapping":
-        result = {
-            key: trimmed_mapping(
-                value,
-                request["untrimmed"].get(key, []),
-                request.get("gap", "04"),
-                ambiguity=request.get("ambiguity", "leftmost"),
-            )
-            for key, value in request["trimmed"].items()
-        }
-    elif request["operation"] == "identity":
-        result = pairwise_identity(
-            request["sequences"],
-            request["pairs"],
-            mode=request["mode"],
-            genetic_code=request["genetic_code"],
-        )
-    else:
-        raise ValueError("Unknown coordinate operation")
+    try:
+        request = _strict_json.loads(Path(args.request).read_text(encoding="utf-8-sig"))
+        result = _run_request(request)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"Invalid coordinate request {args.request}: {exc}") from exc
     with atomic_output_path(args.response) as output:
         Path(output).write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, OSError) as exc:
+        raise SystemExit(f"cdskit.coordinates: {exc}".rstrip()) from None

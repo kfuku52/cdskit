@@ -39,10 +39,12 @@ a gap between adjacent donor exons. Even if the CDS boundary moved,
 stay `None`. All other terminal gaps receive a motif audit, even a one-base gap.
 
 `coordinates.trimmed_mapping` reuses the complete subsequence mapping kernel,
-reports ambiguity, and accepts leftmost/unresolved/error policies. Its module
-entrypoint processes batches for R clients. Packaged R coordinate functions
-preserve intron phase and unresolved positional evidence. `pairwise_identity`
-uses only amino-acid sites observed in both members of each pair.
+reports ambiguity, and accepts leftmost/unresolved/error policies.
+`coordinates.pairwise_identity` uses only amino-acid sites observed in both
+members of each pair. R and other clients can call both functions through
+[JSON coordinate batches](#json-coordinate-batches). Packaged R coordinate
+functions preserve intron phase and unresolved positional evidence.
+
 `protein_similarity` exposes coverage, identity and phase-aware splice-junction
 scores without selecting representative isoforms.
 Identical-sequence shortcuts check the caller's actual alignment scores;
@@ -65,3 +67,74 @@ namespace. Named model aliases keep their existing semantics. Offline reuse
 verifies the selected artifact instead of silently selecting a different model.
 
 For explicit model-family/feature-schema selection, pass `model_family` and `feature_schema` to `latest_model.latest_model` or `resolve`. Selector evidence is a JSON GitHub asset label containing these fields; absent evidence is never guessed from a filename. A frozen cache that differs from the requested selectors is rejected; use a distinct namespace for a distinct model contract.
+
+## JSON coordinate batches
+
+Run `python -m cdskit.coordinates request.json response.json` with two distinct
+paths. The request is one UTF-8 JSON object with an optional byte order mark.
+Keys must be unique in every object, including sequence IDs. On success the
+command writes the JSON response atomically. An invalid request exits nonzero,
+reports the problem on stderr and leaves the response path untouched.
+
+### Mapping trimmed sites
+
+Set `operation` to `"mapping"`. Both `trimmed` and `untrimmed` are required
+objects keyed by ID. Each value is a flat array of scalar tokens or a single
+string. A string such as `"AA"` counts as one token, as for a length-one R
+vector. Arrays can include finite numbers and `null`. The optional `gap` token
+defaults to `"04"` and is removed from both sides before matching.
+
+```bash
+cat > mapping.json <<'JSON'
+{
+  "operation": "mapping",
+  "trimmed": {"a": ["A", "04", "C"], "b": "AA"},
+  "untrimmed": {"a": ["A", "04", "G", "C"], "b": ["AA", "AA"]}
+}
+JSON
+python -m cdskit.coordinates mapping.json mapped.json
+```
+
+The exact contents of `mapped.json` are
+
+```json
+{"a": {"status": "unique", "mapping": [1, null, 3]}, "b": {"status": "ambiguous", "mapping": [1]}}
+```
+
+Each trimmed ID gets one result. Positions count non-gap tokens in the
+untrimmed sequence starting at 1. Trimmed gaps map to `null`. A missing
+untrimmed ID acts like an empty array. If no complete match exists, the
+status is `unmatched` and all positions are `null`. For multiple matches,
+`ambiguity` selects `"leftmost"` (default), `"unresolved"` (all positions
+`null`) or `"error"` (fail the batch). An empty `trimmed` object yields `{}`.
+
+### Pairwise identity
+
+Set `operation` to `"identity"`. Supply `sequences` as an object of equal-length
+strings keyed by ID. Each entry in `pairs` must be an array of two string IDs.
+For a single comparison use `[["a", "b"]]`. A request with `["ab"]` fails at
+`pairs[0]`. Both `mode` (`"protein"` or `"cds"`) and `genetic_code` (a table ID
+or name) are required. In `"cds"` mode the alignment length must be divisible
+by three. CDSKIT translates uppercase A/C/G/T triplets with the selected code
+and masks other triplets.
+
+```bash
+cat > identity.json <<'JSON'
+{
+  "operation": "identity", "mode": "protein", "genetic_code": 1,
+  "sequences": {"a": "MAX", "b": "MCG", "x": "---"},
+  "pairs": [["a", "b"], ["a", "missing"], ["x", "b"]]
+}
+JSON
+python -m cdskit.coordinates identity.json identities.json
+```
+
+The exact contents of `identities.json` are
+
+```json
+[0.5, null, null]
+```
+
+Results follow pair order. Only sites with a canonical uppercase amino acid
+in both sequences count. The first pair matches at one of two such sites.
+A missing ID or no jointly observed sites gives `null`. Empty `pairs` yields `[]`.
