@@ -1,10 +1,9 @@
 # cdskit hammer
 
 `cdskit hammer` removes sparsely occupied codon columns from an aligned CDS.
-With an integer `--nail N`, a codon column is retained when at least `N`
-sequences translate to a non-missing amino acid there. Translated `-`, `?`,
-`X`, and `*` do not count as occupied. Use `--nail all` to require occupancy
-in every sequence. This translation-based rule differs from the strict
+`--nail N` sets the minimum number of sequences that must translate to a
+non-missing amino acid in a column. Translated `-`, `?`, `X`, and `*` do
+not count as occupied. This translation-based rule differs from the strict
 ACGT-only clean-codon rule used by `trimcodon`.
 
 ## Example
@@ -46,16 +45,22 @@ ATGATTATGTTGTAT
 ATGATT---TTGTAT
 ```
 
+The fifth input codon column meets the threshold exactly. Four sequences
+have `ATG` there, so the column is kept with gaps in `seq4` and `seq6`.
+
 ## Key options
 
-- `--nail INT/all` controls the occupancy threshold (`4` by default).
-- `--prevent_gap_only yes` may lower the threshold when the requested value
-  would leave a sequence containing gaps only. Set it to `no` for strict
-  threshold application.
-- `--codon_table INT` selects the genetic code used by codon-aware checks.
+- `--nail` accepts a positive integer (default `4`) or `all`. The threshold
+  is capped at the number of input sequences.
+- `--prevent_gap_only yes` (the default) can lower the threshold, even for
+  `--nail all`, if a retained sequence would contain only gaps or missing
+  bases. Use `--nail all --prevent_gap_only no` to require occupancy in
+  every sequence.
+- `--codon_table INT` selects the genetic code for translation (default `1`,
+  the standard code).
 
-Input must be an aligned nucleotide sequence set whose lengths are multiples
-of three.
+Input must be an alignment of equal-length DNA sequences. The alignment
+length, including gaps, must be divisible by three.
 
 ## References
 

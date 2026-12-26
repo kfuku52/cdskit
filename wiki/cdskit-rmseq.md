@@ -44,14 +44,15 @@ AGGGTTCAATACGTTCTGAGCCGTATCCGTAATGCTGCAAGGCATCTTCTTACCCTGGAT
 
 ## Key options
 
-- `--seq_name_regex REGEX` removes complete-ID matches. Add `.*` around a
-  substring when needed.
-- `--problematic_chars CHARS` defines characters counted by
-  `--problematic_percent`; the default is `NX-?` and matching is
-  case-insensitive.
-- `--problematic_percent FLOAT` removes a record when the configured
-  characters occupy at least that percentage of its sequence. `0` disables
-  this rule.
+- `--seq_name_regex REGEX` matches the entire ID (the first word of a FASTA
+  header). The default empty pattern matches only an empty ID. For a
+  substring match, put `.*` on both sides.
+- `--problematic_chars CHARS` lists the characters to count without separators
+  (default `NX-?`). Matching is case-insensitive. Supply at least one character
+  when the percentage threshold is positive.
+- `--problematic_percent FLOAT` accepts values from 0 to 100. The default
+  (`0`) disables this rule. A positive threshold removes a record when the
+  listed characters occupy at least that percentage of its sequence.
 
 The ID and problematic-character rules are combined with OR: satisfying either
 rule removes the record.

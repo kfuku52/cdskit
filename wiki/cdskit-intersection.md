@@ -1,8 +1,16 @@
 # cdskit intersection
 
-`cdskit intersection` drops non-overlapping sequence labels between two sequences files or between a sequence file and a gff file.
+`cdskit intersection` keeps records whose IDs occur in both inputs. For
+FASTA, the ID is the first word of the header. For the second input,
+specify exactly one of `--seq_file_2` and `--in_gff`. The first sequence file
+(`--seq_file`) defaults to standard input and its output (`--out_file`)
+defaults to standard output.
 
 ## Example 1: Sequence vs sequence intersection
+
+Each output keeps its own input's order and sequence content. Only the IDs
+need to match. The second output (`--out_file_2`) defaults to `seqfile2.out`.
+Both sequence inputs and outputs default to FASTA.
 
 ### Command
 ```
@@ -51,6 +59,11 @@ CCCCCCCCCCATATATATAT
 
 
 ## Example 2: Sequence vs gff intersection
+
+Sequence IDs must be unique in the sequence file. They match the first GFF
+column (`seqid`). Each feature row needs nine tab-separated fields with
+integer start and end coordinates. The GFF output (`--out_gff`) defaults
+to `out.gff`.
 
 ### Command
 ```
@@ -126,10 +139,13 @@ seq2	cdskit	CDS	5	10	.	+	2	ID=gene2-mRNA1-cds2;Parent=gene2-mRNA1
 Output `##sequence-region` directives are filtered to the retained FASTA records.
 `###` group delimiters stay after retained feature groups; delimiters for groups
 with no retained features are omitted.
-With coordinate repair enabled, directive intervals are intersected with the
-sequence bounds, empty intervals are omitted, and both directives and features
-are checked against the output sequences before writing. With repair disabled,
-bounds of retained directives are preserved.
+
+`--fix_out_of_range_gff_records yes` (default) clips directive intervals to
+the sequence bounds and omits empty intervals. It clamps feature coordinates
+to the range from 1 to the sequence length and drops features on empty
+sequences or with start greater than end after repair. Both directives and
+features are checked against the output sequences before writing. Set the
+option to `no` to preserve the original coordinates.
 
 ## Citation
 

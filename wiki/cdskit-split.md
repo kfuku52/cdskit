@@ -1,7 +1,8 @@
 # cdskit split
 
-`cdskit split` writes the first, second, and third codon positions of an
-aligned CDS to three separate sequence files.
+`cdskit split` writes the first, second, and third codon positions of each
+DNA sequence to three separate files. Each sequence length must be divisible
+by three, including gaps. Sequences can have different lengths.
 
 ## Example
 
@@ -183,9 +184,13 @@ GCACTAGGCGCCT
 `--prefix PREFIX` produces
 `PREFIX_1st_codon_positions.FORMAT`,
 `PREFIX_2nd_codon_positions.FORMAT`, and
-`PREFIX_3rd_codon_positions.FORMAT`. If no prefix is supplied, the input path
-is used; standard input uses `stdin`. Input sequences must be nucleotide data
-with lengths divisible by three.
+`PREFIX_3rd_codon_positions.FORMAT`. `FORMAT` is the value of
+`--out_seq_format` (default `fasta`).
+
+With the default `--prefix INFILE`, a named `--out_file` supplies the prefix.
+If `--out_file` is omitted or set to `-`, the prefix is the input path
+including its extension, or `stdin` for standard input. Any other value of
+`--prefix` takes precedence over `--out_file`. All three outputs are files.
 
 ## Citation
 

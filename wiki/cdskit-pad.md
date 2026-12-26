@@ -1,11 +1,9 @@
 # cdskit pad
 
-`cdskit pad` adds characters at the 5' and/or 3' end of nucleotide sequences
+`cdskit pad` adds characters at the 5' and/or 3' end of DNA sequences
 to restore a length divisible by three. When more than one placement is
 possible, it chooses the placement with the fewest internal stop codons under
 the selected genetic code.
-
-Use `--normalize_unknown` to replace X and x with N before choosing a frame.
 
 ## Example
 
@@ -52,10 +50,13 @@ ATGCTAAGCGGTAATCTAAGCGGTAATTGA
 
 ## Key options
 
-- `--pad_char CHAR` sets the padding character (`N` by default).
-- `--codon_table INT` selects the genetic code used to count internal stops.
-- `--drop_pseudo yes` omits sequences that still contain internal stop codons
-  after the best padding is chosen. The default is `no`.
+- `--pad_char` accepts `N` (default) or `-`.
+- `--codon_table INT` selects the genetic code used to count internal stops
+  (default `1`, the standard code).
+- `--drop_internal_stop yes` omits sequences with definite internal stops
+  after padding. The default is `no`. `--drop_pseudo` is a compatibility alias.
+- `--normalize_unknown` replaces both `X` and `x` with `N` before padding in
+  either mode. This flag is off by default.
 
 The command writes the selected head/tail padding and stop counts to standard
 error for records that require evaluation.
@@ -68,12 +69,15 @@ are evaluated only when the initially tail-padded sequence has such a stop.
 Otherwise, the original sequence or its tail-padded form is retained. Equal
 scores do not establish a unique biological frame.
 
+Even without `--normalize_unknown`, `min-stop` replaces uppercase `X` with
+`N` in records that need padding or have a definite internal stop in the
+initial frame. Lowercase `x` is unchanged.
+
 Use `--mode preserve-frame` for a supplied/annotated reading frame. It only adds
-0–2 characters at the tail, preserving the original bases (including X and
-letter case); internal stops remain visible. `--drop_internal_stop
-yes` drops records with definite internal stops after the selected padding;
-`--drop_pseudo yes` is a compatibility alias. Neither option diagnoses a
-pseudogene, and retained records can still contain uncertain stop possibilities.
+0–2 characters at the tail and preserves the original bases and letter case
+unless you request normalization. Internal stops remain visible by default.
+Dropping records with definite internal stops does not diagnose pseudogenes,
+and retained records can still contain uncertain stop possibilities.
 
 ```bash
 cdskit pad --seq_file cds.fasta --out_file padded.fasta \

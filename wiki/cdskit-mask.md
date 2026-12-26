@@ -1,8 +1,8 @@
 # cdskit mask
 
-`cdskit mask` replaces ambiguous codons, stop codons, and partial-gap codons
-with a repeated mask character while preserving the reading frame. Complete
-gap codons (`---`) remain gaps.
+By default, `cdskit mask` masks codons that translate to `X`, stop codons,
+and partial-gap codons. It replaces each whole triplet to preserve the
+reading frame. Complete gap codons (`---`) remain gaps.
 
 ## Example
 
@@ -37,20 +37,21 @@ cdskit mask --seq_file input.fasta --out_file output.fasta
 
 ## Key options
 
-- `--mask_char CHAR` sets the replacement character (`N` by default); it is
-  repeated three times for each masked codon.
-- `--ambiguous_codon yes|no` controls masking of codons that cannot be
-  resolved under the selected genetic code (`yes` by default).
+- `--mask_char` accepts `N` (default) or `-`, producing `NNN` or `---` for
+  each masked codon.
+- `--ambiguous_codon yes|no` controls masking of codons that translate to
+  `X` (`yes` by default). Under the standard code, `TNA` is masked but
+  `GCN` is kept because it always encodes alanine.
 - `--stop_codon yes|no` controls stop-codon masking (`yes` by default).
 - `--preserve_terminal_stop yes|no` keeps a definite stop in the last codon
   before trailing complete gap codons when stop-codon masking is enabled
   (`no` by default). This keeps the original protein end for localization
   while allowing internal stops to be masked.
-- `--codon_table INT` selects the genetic code.
+- `--codon_table INT` selects the genetic code (default `1`, the standard code).
 
-Input must be nucleotide data with every sequence length divisible by three.
-Partial-gap codons such as `AT-` are masked even when both optional masking
-switches are set to `no`.
+Each DNA sequence must have a length divisible by three, including gaps.
+Both `-` and `.` count as gaps. Partial-gap codons such as `AT-` are masked
+even with `--ambiguous_codon no --stop_codon no`.
 
 ## References
 

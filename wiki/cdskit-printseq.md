@@ -32,9 +32,12 @@ GGGGGGGGGGGG
 
 ## Notes
 
-- Matching uses the complete record ID. For substring matching, include `.*`
-  explicitly, for example `--seq_name_regex '.*kinase.*'`.
-- `--show_seq_name no` writes sequence strings without FASTA header lines.
+- The regex must match the entire ID (the first word of a FASTA header).
+  Omitting `--seq_name_regex` uses an empty pattern, so none of the IDs
+  above match. Use `--seq_name_regex '.*'` for all records or
+  `--seq_name_regex '.*kinase.*'` for a substring.
+- `--show_seq_name yes` (default) prints `>` and the ID without the rest of
+  the description. Use `--show_seq_name no` for sequence strings alone.
 - This command has no `--out_file` option; redirect standard output as shown
   above when a file is required.
 

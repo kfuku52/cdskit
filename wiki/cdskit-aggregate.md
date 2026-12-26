@@ -1,8 +1,8 @@
 # cdskit aggregate
 
-`cdskit aggregate` groups sequence IDs after removing one or more regular
-expression matches, then retains the longest sequence in each group. The
-original ID of the retained record is preserved.
+`cdskit aggregate` groups records by regular expression, a group table, or
+both. By default it keeps the longest sequence in each group and preserves
+its original ID.
 
 ## Example
 
@@ -35,23 +35,27 @@ ATGTCGAGATCCCGAGAATTGCGAGTAAGCACCAGCTTCTCAAAACCAAAATAA
 
 ## Notes
 
-- Values passed to `--expression` are applied sequentially. In this example,
-  `:.*` and `\|.*` reduce the IDs to the group keys `seq1` and `seq2`.
+- List patterns after a single `--expression`. Matches are removed from each
+  ID in order. Here, `:.*` and `\|.*` reduce the IDs to `seq1` and `seq2`.
 - `--mode longest` is currently the only selection mode. Ties retain the first
   record encountered in the input.
-- If `--expression` is omitted, records are copied without aggregation.
+- With neither `--expression` nor `--group_table`, records pass through
+  without aggregation.
 
 ## Protein-supported representatives
 
 Use `--group_table groups.tsv` to supply explicit groups with the columns
-`transcript_id` and `group_id`. The representative FASTA retains the original
-sequence ID. When combined with `--expression`, the expressions are applied to
-sequence IDs before looking up their group. For example, this lets alternative
-ORFs with a `.cdskit-orf-N` suffix share the source transcript's group.
+`transcript_id` and `group_id`. Each transcript ID must occur once in the
+table, and neither field may be empty. Every input ID must have a group
+assignment after applying any `--expression` substitutions. For example, this
+lets alternative ORFs with a `.cdskit-orf-N` suffix share the source
+transcript's group. The representative FASTA retains the original ID.
 
-Pass `--hit_table hits.tsv --selection_report choices.tsv` with an aggregation
-expression to use protein homology. The TSV requires this header, with protein
-coordinates in 1-based inclusive units:
+Use `--hit_table hits.tsv` with `--expression`, `--group_table`, or both to
+select representatives by protein homology. FASTA IDs must be unique and
+nonempty. Add `--selection_report choices.tsv` to save the decisions. Both
+the hit table and the optional report require file paths.
+The hit table requires this header and 1-based inclusive protein coordinates.
 
 ```text
 query_id	target_id	evalue	bitscore	query_start	query_end	query_length	target_start	target_end	target_length
