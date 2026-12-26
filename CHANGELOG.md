@@ -6,6 +6,10 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.13 — 2026-12-26
+
+- Add a square project logo for software listings.
+
 ## 0.38.12 — 2026-12-22
 
 - Show a grey swatch for `other` in the protein alignment legend. It matches
