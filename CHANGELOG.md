@@ -6,6 +6,11 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.15 — 2026-12-27
+
+- Update the dependency lock to include the `transformers` security upgrade
+  from 5.14.1 to 5.25.0.
+
 ## 0.38.14 — 2026-12-27
 
 - Reduce memory use in `split` and `stats --mode alignment` by processing
