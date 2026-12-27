@@ -6,6 +6,24 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.14 — 2026-12-27
+
+- Reduce memory use in `split` and `stats --mode alignment` by processing
+  records in bounded batches.
+- Read gzip and bzip2 FASTA consistently from files and pipes, detect damaged
+  compressed input and write bzip2 alignments.
+- Reject conflicting output paths, protect concurrent writes and flush
+  standard output before publishing related reports.
+- Preserve carriage returns in TSV cells and row boundaries in GFF streams.
+  Report physical line numbers for malformed TSV and strict FASTA input.
+- Preserve label mappings on round trips and keep labels and coordinates
+  readable in DNA and protein alignment plots.
+- Validate model selections before download or offline reuse and check
+  out-of-fold predictions before updating caches.
+- Require Python callers to pass the boolean `allow_unsafe=True` to
+  `load_localize_model` for legacy pickles. Warn before each legacy read.
+  The CLI opt-in is unchanged.
+
 ## 0.38.13 — 2026-12-26
 
 - Add a square project logo for software listings.
