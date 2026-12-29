@@ -7,11 +7,11 @@ import os
 import stat
 import tempfile
 import warnings
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from itertools import combinations, islice
 from pathlib import Path
-from typing import Any, TypeAlias
+from typing import Any, TextIO, TypeAlias
 
 
 Pathish: TypeAlias = str | os.PathLike[str]
@@ -296,11 +296,13 @@ def atomic_text_writer(
     path: Pathish,
     encoding: str = "utf-8",
     newline: str | None = None,
+    *,
+    text_opener: Callable[..., TextIO] = open,
 ) -> Iterator[Any]:
-    """Open a text destination transactionally."""
+    """Open a text destination transactionally, retaining compression suffixes."""
 
     with atomic_output_path(path) as temporary:
-        with open(temporary, "w", encoding=encoding, newline=newline) as handle:
+        with text_opener(temporary, "wt", encoding=encoding, newline=newline) as handle:
             yield handle
 
 

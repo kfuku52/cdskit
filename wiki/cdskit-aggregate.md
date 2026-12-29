@@ -55,6 +55,13 @@ Use `--hit_table hits.tsv` with `--expression`, `--group_table`, or both to
 select representatives by protein homology. FASTA IDs must be unique and
 nonempty. Add `--selection_report choices.tsv` to save the decisions. Both
 the hit table and the optional report require file paths.
+
+You can mix plain and gzip-compressed tables. For example, use
+`--group_table groups.tsv --hit_table hits.tsv.gz --selection_report choices.tsv.gz`.
+The `.gz` suffix compresses the report independently of the FASTA output.
+If either input table is damaged, the command stops before writing FASTA
+or replacing the report.
+
 The hit table requires this header and 1-based inclusive protein coordinates.
 
 ```text

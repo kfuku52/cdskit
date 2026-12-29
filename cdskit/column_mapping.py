@@ -6,9 +6,10 @@ Coordinates are zero-based aligned amino-acid columns, including gap columns.
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from itertools import pairwise
-from pathlib import Path
 import re
 import sys
+
+from cdskit.tsvio import open_table_text
 
 _COLUMN_BLOCK_BYTES = 1024 * 1024
 _COLD_TRANSPOSE_MIN_CELLS = 8_000_000
@@ -141,7 +142,7 @@ def read_kept_sites(path: str, format_name: str, source_length: int) -> list[int
 
     trimAl input is the standalone #ColumnsMap record, not mixed stdout.
     """
-    with Path(path).open(encoding="utf-8-sig") as handle:
+    with open_table_text(path) as handle:
         lines = _nonblank_map_lines(handle)
         try:
             if format_name in {"indices0", "indices1"}:

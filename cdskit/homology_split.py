@@ -2,11 +2,11 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
-import csv
 from itertools import chain
 from pathlib import Path
 
 from cdskit.homology import HIT_COLUMNS, Hit, comparable_hits, parse_hit, qualifies
+from cdskit.tsvio import open_tsv_reader
 
 
 SPLIT_MIN_COVERAGE = 0.80
@@ -36,8 +36,7 @@ def read_split_targets(
 ) -> TargetSupport:
     """Collect near-best broad hits separately for each candidate ORF."""
     candidates: dict[str, dict[str, Hit]] = defaultdict(dict)
-    with path.open(encoding="utf-8", newline="") as stream:
-        reader = csv.reader(stream, delimiter="\t")
+    with open_tsv_reader(path) as reader:
         if tuple(next(reader, ())) != HIT_COLUMNS:
             raise ValueError("Invalid protein hit header for split review")
         for row in reader:

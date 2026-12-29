@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 
 from cdskit.homology import MAX_EVALUE
+from cdskit.sequence_io import open_text
 
 
 CATALOG_MIN_IDENTITY = 90.0
@@ -62,7 +63,8 @@ def read_catalog_hits(
 ) -> dict[str, list[CatalogHit]]:
     """Read the headerless DIAMOND outfmt 6 table in CATALOG_DIAMOND_COLUMNS order."""
     hits: dict[str, list[CatalogHit]] = defaultdict(list)
-    with path.open(encoding="utf-8", newline="") as stream:
+    # With no header, a leading U+FEFF belongs to the first query ID.
+    with open_text(path, encoding="utf-8", newline="", table=True) as stream:
         reader = csv.reader(stream, delimiter="\t")
         for row in reader:
             try:

@@ -3,7 +3,7 @@
 import csv
 import re
 
-from cdskit.atomicio import atomic_text_writer
+from cdskit.tsvio import atomic_tsv_writer, open_table_text
 
 
 def iter_fasta_headers(lines):
@@ -53,14 +53,13 @@ def shorten_labels(labels, max_length):
 
 
 def write_label_mapping(mapping, path):
-    with atomic_text_writer(path, encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
+    with atomic_tsv_writer(path) as writer:
         writer.writerow(("old_name", "new_name"))
         writer.writerows(mapping.items())
 
 
 def read_label_mapping(path):
-    with open(path, encoding="utf-8-sig", newline="") as handle:
+    with open_table_text(path) as handle:
         reader = csv.DictReader(handle, delimiter="\t", strict=True)
         try:
             if reader.fieldnames != ["old_name", "new_name"]:

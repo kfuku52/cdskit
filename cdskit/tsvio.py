@@ -7,12 +7,14 @@ import sys
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
+from functools import partial
 from typing import TYPE_CHECKING, Any, TextIO, TypeAlias
 
 from cdskit.atomicio import atomic_text_writer
+from cdskit.sequence_io import open_text
 
 if TYPE_CHECKING:
-    from _csv import Reader
+    from _csv import Reader, Writer
 
 
 TSV_ENCODING = "utf-8"
@@ -20,6 +22,7 @@ TSV_LINE_TERMINATOR = "\n"
 TSV_REPORT_SCHEMA_VERSION = "2"
 Pathish: TypeAlias = str | os.PathLike[str]
 TSVRow: TypeAlias = Mapping[str, Any]
+_table_opener = partial(open_text, table=True)
 
 
 def _column_list(values: Iterable[Any] | None) -> list[str]:
@@ -82,12 +85,22 @@ def _rectangular_rows(reader: Reader, path: Pathish, width: int) -> Iterator[lis
         yield values
 
 
+def open_table_text(path: Pathish) -> TextIO:
+    return _table_opener(path, encoding="utf-8-sig", newline="")
+
+
+@contextmanager
+def open_tsv_reader(path: Pathish) -> Iterator[Reader]:
+    """Stream strict TSV records, leaving header and row validation to the caller."""
+    with open_table_text(path) as inp:
+        yield csv.reader(inp, delimiter="\t", strict=True)
+
+
 @contextmanager
 def _open_headered_tsv(
     path: Pathish, required_columns: Iterable[Any] | None
 ) -> Iterator[tuple[list[str], Iterator[list[str]]]]:
-    with open(path, "r", encoding="utf-8-sig", newline="") as inp:
-        reader = csv.reader(inp, delimiter="\t", strict=True)
+    with open_tsv_reader(path) as reader:
         fieldnames = _next_record(reader, path, 1)
         if fieldnames is None:
             raise ValueError("TSV is empty: {}".format(path))
@@ -106,8 +119,8 @@ def read_tsv(
 ) -> Any:
     """Read a strict, rectangular, headered TSV file.
 
-    UTF-8 BOM is accepted for interoperability, while writers always emit plain
-    UTF-8 with LF line endings.
+    UTF-8 BOM is accepted for interoperability. Writers use UTF-8 without a
+    BOM and LF line endings, including for gzip files.
     """
     with _open_headered_tsv(path, required_columns) as (fieldnames, values):
         rows = [dict(zip(fieldnames, row, strict=True)) for row in values]
@@ -134,6 +147,20 @@ class _LFRecordWriter:
         return self.out.write(record.removesuffix("\r\n") + TSV_LINE_TERMINATOR)
 
 
+def _record_writer(out: TextIO) -> Writer:
+    # Some csv versions only quote bare CR when it is in the terminator.
+    return csv.writer(_LFRecordWriter(out), delimiter="\t", lineterminator="\r\n")
+
+
+@contextmanager
+def atomic_tsv_writer(path: Pathish) -> Iterator[Writer]:
+    """Close the compressed stream before publishing the staged TSV."""
+    with atomic_text_writer(
+        path, encoding=TSV_ENCODING, newline="", text_opener=_table_opener
+    ) as out:
+        yield _record_writer(out)
+
+
 def write_tsv(
     path: Pathish,
     rows: Iterable[TSVRow],
@@ -144,18 +171,12 @@ def write_tsv(
         path=path,
         required_columns=None,
     )
-    out_context = (
-        nullcontext(sys.stdout)
+    writer_context = (
+        nullcontext(_record_writer(sys.stdout))
         if path == "-"
-        else atomic_text_writer(
-            path,
-            encoding=TSV_ENCODING,
-            newline="",
-        )
+        else atomic_tsv_writer(path)
     )
-    with out_context as out:
-        # Some csv versions only quote bare CR when it is in the terminator.
-        writer = csv.writer(_LFRecordWriter(out), delimiter="\t", lineterminator="\r\n")
+    with writer_context as writer:
         writer.writerow(fieldnames)
         expected = set(fieldnames)
         for row_number, row in enumerate(rows, start=1):
@@ -180,7 +201,7 @@ def write_tsv(
             # second mapping allocation and DictWriter's duplicate key checks.
             writer.writerow([json_cell(row.get(name, "")) for name in fieldnames])
         if path == "-":
-            out.flush()
+            sys.stdout.flush()
 
 
 def write_sectioned_tsv(

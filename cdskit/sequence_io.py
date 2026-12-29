@@ -91,7 +91,7 @@ class _GzipReader(_Reader):
 
 
 class _MemberReader(_Reader):
-    """Decode all bzip2 members strictly, and gzip pipes without read-ahead."""
+    """Decode bzip2 streams, gzip pipes and gzip tables one member at a time."""
 
     def __init__(self, source, suffix):
         super().__init__(source)
@@ -103,7 +103,8 @@ class _MemberReader(_Reader):
 
     def _new_decoder(self):
         if self._gzip:
-            # GzipFile can block on a pipe while holding a complete next member.
+            # zlib checks reserved flags and FHCRC on every member. GzipFile
+            # can skip these checks and block on a pipe with a buffered member.
             return zlib.decompressobj(16 + zlib.MAX_WBITS)
         # BZ2File silently ignores a corrupt member after a valid one.
         return bz2.BZ2Decompressor()
@@ -237,19 +238,19 @@ class _GzipWriter(gzip.GzipFile):
             sink.close()
 
 
-def _input_suffix(path, magic):
-    if magic.startswith(b"\x1f\x8b"):
+def _compression_suffix(path, table, magic=None):
+    if magic and magic.startswith(b"\x1f\x8b"):
         return ".gz"
-    if magic == b"BZh":
+    if not table and magic == b"BZh":
         return ".bz2"
     suffix = path.suffix.lower()
-    if suffix == ".gz" and not magic:
+    if suffix == ".gz" and magic == b"":
         # gzip accepts zero bytes as EOF, even though there is no member.
         raise gzip.BadGzipFile(f"Empty gzip input {path}")
-    return suffix
+    return "" if table and suffix == ".bz2" else suffix
 
 
-def _input_buffer(path, source):
+def _input_buffer(path, source, table):
     # read1() won't wait for three bytes on a pipe or prefetch plain text
     # beyond the probe, which would change UTF-8 error positions after seek.
     magic = source.read1(3)
@@ -260,8 +261,8 @@ def _input_buffer(path, source):
         source = _PipeReader(source, magic)
         magic = source.prefix
 
-    suffix = _input_suffix(path, magic)
-    if suffix == ".gz" and seekable:
+    suffix = _compression_suffix(path, table, magic)
+    if suffix == ".gz" and seekable and not table:
         source = _GzipReader(source)
     elif suffix in (".gz", ".bz2"):
         source = _MemberReader(source, suffix)
@@ -270,19 +271,32 @@ def _input_buffer(path, source):
     return io.BufferedReader(source)
 
 
-def open_text(path, mode="rt", errors="strict", *, newline=None, encoding="utf-8"):
+def open_text(
+    path,
+    mode="rt",
+    errors="strict",
+    *,
+    newline=None,
+    encoding="utf-8",
+    table=False,
+):
+    """Open plain or compressed text, detecting compression on input.
+
+    Tables support only plain text and gzip, with strict gzip member checks.
+    A leading BZh or a .bz2 suffix has no special meaning for tables.
+    """
     path = Path(path)
     options = dict(encoding=encoding, errors=errors, newline=newline)
     if mode in ("r", "rt"):
         source = path.open("rb")
         try:
-            source = _input_buffer(path, source)
+            source = _input_buffer(path, source, table)
             return _TextReader(source, mode, **options)
         except BaseException:
             source.close()
             raise
 
-    suffix = path.suffix.lower()
+    suffix = _compression_suffix(path, table)
     if suffix == ".gz" and mode == "wt":
         output: _GzipSink | _GzipWriter = _GzipSink(path.open("wb"))
         try:
@@ -294,7 +308,7 @@ def open_text(path, mode="rt", errors="strict", *, newline=None, encoding="utf-8
 
     if mode.startswith("r"):
         with path.open("rb") as probe:
-            suffix = _input_suffix(path, probe.read(3))
+            suffix = _compression_suffix(path, table, probe.read(3))
     opener = gzip.open if suffix == ".gz" else bz2.open if suffix == ".bz2" else open
     if opener is gzip.open and mode.startswith("w"):
         return gzip.open(path, mode, compresslevel=1, **options)

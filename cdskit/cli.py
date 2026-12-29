@@ -494,15 +494,19 @@ p_aggregate.add_argument(
     help="default=%(default)s: Regular expression(s) to aggregate sequences. If omitted, no aggregation by regex is applied.",
 )
 p_aggregate.add_argument(
-    "--hit_table", default="", help="Protein-hit TSV for representative selection."
+    "--hit_table",
+    default="",
+    help="Protein-hit TSV for representative selection (plain or .gz).",
 )
 p_aggregate.add_argument(
     "--group_table",
     default="",
-    help="TSV of transcript_id and group_id. Apply any --expression to the ID before lookup.",
+    help="TSV of transcript_id and group_id (plain or .gz). Apply any --expression to the ID before lookup.",
 )
 p_aggregate.add_argument(
-    "--selection_report", default="", help="Optional TSV recording hit-based decisions."
+    "--selection_report",
+    default="",
+    help="Optional TSV recording hit-based decisions. Use .gz for gzip output.",
 )
 p_aggregate.add_argument(
     "--orf_transcripts",

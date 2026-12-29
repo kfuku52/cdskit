@@ -135,6 +135,10 @@ currently use schema version `2` on every row. See [the 0.24 migration
 guide](MIGRATION.md) for the old-to-new CLI and TSV mappings and
 [the changelog](CHANGELOG.md) for release details.
 
+Use `.tsv.gz` for gzip-compressed `aggregate` hit tables, group tables and
+selection reports. The `label` options `--mapping_in` and `--mapping_out` and
+`backtrim --kept_sites` also accept `.gz` paths.
+
 `codonstats --mode both` is a human-readable concatenation of two tables, not
 one TSV table. Use `--mode summary` or `--mode usage` for machine-readable output.
 

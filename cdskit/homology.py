@@ -1,9 +1,9 @@
 """Rank a length-based representative with qualified protein alignments."""
 
-import csv
 import math
 from dataclasses import dataclass
-from pathlib import Path
+
+from cdskit.tsvio import atomic_tsv_writer, open_tsv_reader
 
 HIT_COLUMNS = (
     "query_id",
@@ -82,8 +82,7 @@ def qualifies(hit):
 def read_hits(path, query_ids):
     """Keep the best qualifying HSP per query and target."""
     hits: dict[str, dict[str, Hit]] = {}
-    with Path(path).open(encoding="utf-8", newline="") as stream:
-        reader = csv.reader(stream, delimiter="\t")
+    with open_tsv_reader(path) as reader:
         if tuple(next(reader, ())) != HIT_COLUMNS:
             raise ValueError(f"Expected protein hit header: {' '.join(HIT_COLUMNS)}")
         for row in reader:
@@ -177,8 +176,7 @@ def hit_values(hit):
 
 def write_selection_report(path, selections):
     fields = ("target_id", "evalue", "bitscore", "query_coverage", "target_coverage")
-    with Path(path).open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+    with atomic_tsv_writer(path) as writer:
         writer.writerow(
             (
                 "group_id",

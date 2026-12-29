@@ -6,6 +6,13 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.16 — 2026-12-29
+
+- Read gzip-compressed hit and group tables in `aggregate` and write compressed
+  selection reports. Damaged input leaves existing outputs intact.
+- Support `.gz` files in shared TSV readers and writers, label mappings and
+  `backtrim` column maps.
+
 ## 0.38.15 — 2026-12-27
 
 - Update the dependency lock to include the `transformers` security upgrade
