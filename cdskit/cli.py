@@ -218,6 +218,18 @@ p_align = subparsers.add_parser(
     parents=[p_version, p_infile, p_outfile, p_codon, p_threads, p_domain_input],
 )
 p_align.add_argument(
+    "--pair",
+    nargs=2,
+    action="append",
+    metavar=("INPUT", "OUTPUT"),
+    help="Repeat for independent standard alignments in one process. Use named files instead of -s and -o.",
+)
+p_align.add_argument(
+    "--skip-singletons",
+    action="store_true",
+    help="With --pair, skip inputs with fewer than two FASTA records and leave their outputs untouched.",
+)
+p_align.add_argument(
     "--mask_codons",
     action="store_true",
     help="With --seq_type codon, replace partial gaps and codons translating to X or * "

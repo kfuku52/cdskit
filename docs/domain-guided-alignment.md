@@ -18,6 +18,22 @@ For `codon` alignments, `--mask_codons` masks partial gaps, ambiguous
 translations and stops as NNN before removing whole gap triplets. Both
 standard and query-backbone strategies use the selected genetic code.
 
+## Align independent families together
+
+Repeat `--pair INPUT OUTPUT` with the standard strategy to reuse one CDSKIT
+process. Each family is aligned independently and written in its own input
+order. For example, with `first.fa` containing `>a` and `MKT` on separate
+lines and `second.fa` containing `>b` and `MST`:
+
+```bash
+cdskit align --seq_type aa --pair first.fa first.aln.fa.gz --pair second.fa second.aln.fa.gz
+```
+
+The two single-record outputs decompress to the corresponding input records.
+Add `--skip-singletons` to leave destinations untouched for inputs with
+fewer than two records. Named files are required. Omit `-s`, `-o` and
+`--aa_file`. If any alignment fails, none of the batch is published.
+
 ## Check FASTA output without MAFFT or BLAST+
 
 `align` reads plain, gzip and bzip2 FASTA. End the output filename with

@@ -22,7 +22,7 @@ DNA_SYMBOLS = set("ACGTRYSWKMBDHVN")
 AA_SYMBOLS = set("ACDEFGHIKLMNPQRSTVWYBXZJUO*?")
 
 
-def read_fasta(path, *, aligned=False):
+def read_fasta(path, *, aligned=False, allow_empty=False):
     with nullcontext(sys.stdin) if str(path) == "-" else open_text(path) as handle:
         sequences = {}
         for title, row in SimpleFastaParser(handle):
@@ -36,7 +36,7 @@ def read_fasta(path, *, aligned=False):
                     f"Expected unique IDs and nonempty FASTA sequences in {path}: {gene!r}"
                 )
             sequences[gene] = row
-    if not sequences:
+    if not sequences and not allow_empty:
         raise ValueError(f"No FASTA records in {path}.")
     return sequences
 

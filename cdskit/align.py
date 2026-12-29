@@ -20,6 +20,7 @@ from cdskit.alignment_io import (
     write_fasta,
     write_table,
 )
+from cdskit.atomicio import atomic_output_paths
 from cdskit.backalign import backalign_sequence_strings
 from cdskit.cliutil import resolve_threads
 from cdskit.domain_search import (
@@ -455,10 +456,49 @@ def align_main(args):
     _validate_options(args)
     threads = resolve_threads(args.threads)
     mask_codons = getattr(args, "mask_codons", False)
+    if mask_codons and args.seq_type != "codon":
+        raise ValueError("--mask_codons requires --seq_type codon.")
+    pairs = getattr(args, "pair", None)
+    skip = getattr(args, "skip_singletons", False)
+    if pairs:
+        skipped: set[int] = set()
+        with atomic_output_paths(
+            (dst for _, dst in pairs), skip_indices=skipped
+        ) as staged:
+            for index, ((src, _), dst) in enumerate(zip(pairs, staged, strict=True)):
+                records = read_fasta(src, aligned=mask_codons, allow_empty=skip)
+                if skip and len(records) < 2:
+                    skipped.add(index)
+                    print(
+                        f"Skipped. At least 2 sequences are necessary for MAFFT: {src}",
+                        file=sys.stderr,
+                    )
+                    continue
+                _align_one(args, threads, records, {"alignment": dst})
+        return
+    if skip:
+        raise ValueError("--skip-singletons requires --pair.")
     raw = read_fasta(args.seqfile, aligned=mask_codons)
-    if mask_codons:
-        if args.seq_type != "codon":
-            raise ValueError("--mask_codons requires --seq_type codon.")
+    inputs = (
+        args.seqfile,
+        args.aa_file,
+        args.query_file,
+        args.query_aa_file,
+        args.rpsblast_tsv,
+        args.domain_manifest,
+        args.backbone_file,
+        args.species_tsv,
+        args.priority_tsv,
+    )
+    targets = dict(
+        alignment=args.outfile, report=args.backbone_report, columns=args.column_map
+    )
+    with staged_outputs(inputs, targets) as staged:
+        _align_one(args, threads, raw, staged)
+
+
+def _align_one(args, threads, raw, staged):
+    if getattr(args, "mask_codons", False):
         from cdskit.mask import mask_sequence_string
         from cdskit.alignment_io import GAPS
 
@@ -474,24 +514,7 @@ def align_main(args):
     target_type = "dna" if args.seq_type == "dna" else "aa"
     candidates = alignment_sequences(raw, args.seq_type, args.codontable, args.aa_file)
     raw_codons = raw if args.seq_type == "codon" else None
-    inputs = (
-        args.seqfile,
-        args.aa_file,
-        args.query_file,
-        args.query_aa_file,
-        args.rpsblast_tsv,
-        args.domain_manifest,
-        args.backbone_file,
-        args.species_tsv,
-        args.priority_tsv,
-    )
-    targets = dict(
-        alignment=args.outfile, report=args.backbone_report, columns=args.column_map
-    )
-    with (
-        staged_outputs(inputs, targets) as staged,
-        tempfile.TemporaryDirectory(prefix="cdskit-align-") as path,
-    ):
+    with tempfile.TemporaryDirectory(prefix="cdskit-align-") as path:
         scratch = Path(path)
         files = {
             key: scratch / f"{key}.out" if value == "-" else Path(value)

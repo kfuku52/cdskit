@@ -184,8 +184,10 @@ def atomic_output_path(path: Pathish) -> Iterator[str]:
 
 
 @contextmanager
-def atomic_output_paths(paths: Iterable[Pathish]) -> Iterator[list[str]]:
-    """Stage multiple outputs and commit them together with rollback on error."""
+def atomic_output_paths(
+    paths: Iterable[Pathish], *, skip_indices: set[int] | None = None
+) -> Iterator[list[str]]:
+    """Commit outputs together, excluding indices marked while staging."""
 
     destinations = [Path(path) for path in paths]
     validate_distinct_paths(outputs=destinations)
@@ -208,6 +210,14 @@ def atomic_output_paths(paths: Iterable[Pathish]) -> Iterator[list[str]]:
             yield [str(path) for path in temporary_paths]
         finally:
             _ACTIVE_STAGED_PATHS.difference_update(normalized_temporary_paths)
+        # Writers can discover a skipped item only after reading its input.
+        # Remove it before any backup or publication, keeping rollback aligned.
+        if skip_indices:
+            for index in sorted(skip_indices, reverse=True):
+                if not 0 <= index < len(temporary_paths):
+                    raise ValueError(f"Invalid skipped output index: {index}")
+                temporary_paths[index].unlink()
+                del temporary_paths[index], destinations[index]
         for temporary_path in temporary_paths:
             with temporary_path.open("rb+") as handle:
                 os.fsync(handle.fileno())

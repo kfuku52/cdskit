@@ -589,3 +589,53 @@ def test_complete_backbone_needs_no_mafft_and_can_write_gzip_map(tmp_path, monke
     ]
     with pytest.raises(ValueError, match="changed the backbone"):
         align.write_column_map({"a": "A-", "b": "-B"}, {"a": "-A", "b": "B-"}, None)
+
+
+@pytest.mark.parametrize("kind", ["aa", "codon"])
+def test_align_batch_skips_small_families_and_matches_independent_jobs(
+    tmp_path, monkeypatch, kind
+):
+    monkeypatch.setattr(align, "tool_path", str)
+    monkeypatch.setattr(align, "_run_mafft", fasta_stub)
+    options = ["align", "--seq_type", kind, "--codon_table", "2", "--threads", "1"]
+    if kind == "codon":
+        options.append("--mask_codons")
+    batch = [*options, "--skip-singletons"]
+    expected = {}
+    records = ["ATGTGATAG", "ATGCCC"] if kind == "codon" else ["MTY", "MR"]
+    for i, size in enumerate((2, 0, 1, 2)):
+        src, dst = tmp_path / f"{i}.fa.gz", tmp_path / f"{i}.out.fa.gz"
+        src.write_bytes(
+            b"".join(
+                gzip.compress(f">g{i}_{j}\n{seq}\n".encode())
+                for j, seq in enumerate(records[:size])
+            )
+            or gzip.compress(b"")
+        )
+        dst.write_bytes(b"original")
+        batch.extend(["--pair", str(src), str(dst)])
+        if size == 2:
+            single = tmp_path / f"{i}.single.fa.gz"
+            assert main([*options, "-s", str(src), "-o", str(single)]) == 0
+            expected[dst] = single.read_bytes()
+        else:
+            expected[dst] = b"original"
+    assert main(batch) == 0
+    assert all(dst.read_bytes() == data for dst, data in expected.items())
+
+
+def test_batch_alignment_fails_without_partial_publication(tmp_path):
+    a = put(tmp_path / "a.fa", ">a\nATG\n")
+    b = tmp_path / "b.fa.gz"
+    b.write_bytes(gzip.compress(b">b\nGCA\n")[:-4])
+    x, y = (put(tmp_path / name, "old") for name in ("x.fa", "y.fa"))
+    args = ["align", "--seq_type", "dna", "--pair", str(a), str(x)]
+    assert main([*args, "--pair", str(b), str(y)]) == 1
+    assert main([*args, "--pair", str(a), str(a)]) == 1
+    assert main([*args, "--pair", str(b), str(x)]) == 1
+    assert main([*args, "-o", str(y)]) == 1
+    assert main([*args, "--pair", "-", str(y)]) == 1
+    assert main(["align", "--seq_type", "dna", "--skip-singletons"]) == 1
+    assert x.read_text() == y.read_text() == "old"
+    assert a.read_text() == ">a\nATG\n"
+    assert set(tmp_path.iterdir()) == {a, b, x, y}

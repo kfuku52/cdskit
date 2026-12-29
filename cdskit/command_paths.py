@@ -101,6 +101,20 @@ def command_paths(args: Namespace) -> tuple[list[str], list[str]]:
 
     if args.command == "localize-learn" and getattr(args, "stage", "train") != "train":
         return ([args.config] if args.config else []), []
+    if args.command == "align" and getattr(args, "pair", None):
+        if (
+            args.strategy != "standard"
+            or args.seqfile != "-"
+            or args.outfile != "-"
+            or args.aa_file
+        ):
+            raise ValueError(
+                "--pair requires standard alignment without -s, -o or --aa_file."
+            )
+        sources, destinations = zip(*args.pair, strict=True)
+        if any(path in ("", "-") for path in (*sources, *destinations)):
+            raise ValueError("--pair needs named input and output files.")
+        return list(sources), list(destinations)
     if args.command == "trim" and getattr(args, "pair", None):
         if (
             args.seqfile != "-"
