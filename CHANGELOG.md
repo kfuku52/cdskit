@@ -6,6 +6,12 @@ replacement to standard error.
 
 ## Unreleased
 
+## 0.38.17 — 2026-12-30
+
+- Run independent standard alignments in one `align` call with repeated
+  `--pair INPUT OUTPUT` options. Use `--skip-singletons` to omit families
+  with fewer than two sequences. A failed batch leaves previous outputs intact.
+
 ## 0.38.16 — 2026-12-29
 
 - Read gzip-compressed hit and group tables in `aggregate` and write compressed
